@@ -82,14 +82,16 @@ async def main():
                     len([x for x in entities if hass.states.get(x.entity_id)]),
                 )
                 assert len(devices) == 1
-                assert (
-                    hass.states.get("sensor.aps_bill_segment_end_date").state
-                    == "2027-02-08"
-                )
-                assert (
-                    hass.states.get("sensor.aps_current_billing_cycle_kwh").state
-                    == "20.0"
-                )
+
+                def registered_state(suffix, registry=reg):
+                    entity_id = registry.async_get_entity_id(
+                        "sensor", "aps_usage", f"demo_{suffix}"
+                    )
+                    assert entity_id
+                    return hass.states.get(entity_id).state
+
+                assert registered_state("bill_segment_end_date") == "2027-02-08"
+                assert registered_state("current_cycle_kwh") == "20.0"
                 assert all(entity.device_id == devices[0].id for entity in entities)
                 assert len(entities) == 8 + len(t.sensor.DETAILS) + len(
                     t.binary_sensor.FLAGS

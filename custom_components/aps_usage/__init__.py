@@ -72,7 +72,14 @@ class APSDataCoordinator(DataUpdateCoordinator):
             )
             return {"usage": usage, "financial": financial}
         except APSAuthError as err:
-            raise UpdateFailed(f"APS authentication error: {err}") from err
+            # An HTTP 200 can be an APS sign-in block page. Avoid the normal
+            # seconds-apart setup retries when APS has rejected the session.
+            failure = UpdateFailed(
+                "APS sign-in failed; check web access before retrying"
+            )
+            if hasattr(failure, "retry_after"):
+                failure.retry_after = max(3600, UPDATE_INTERVAL_SECONDS)
+            raise failure from err
         except aiohttp.ClientError as err:
             raise UpdateFailed(f"APS connection error: {err}") from err
         except Exception as err:

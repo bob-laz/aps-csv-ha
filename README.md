@@ -240,6 +240,16 @@ The integration polls APS **once per hour**. APS updates usage data daily (not r
 
 ## Troubleshooting
 
+### APS sign-in fails or returns a web page
+
+If APS returns a sign-in page or a block page, even HTTP 200 can be a failed
+login. On Home Assistant versions supporting `UpdateFailed.retry_after`, this
+integration requests a minimum one-hour delay after an APS authentication
+failure. A manual reload or Core restart can start a new sign-in sooner.
+If web sign-in also fails, disable just the APS entry and leave any working
+app session signed in. Confirm web access before enabling the entry again.
+
+
 ### "Invalid Auth" error during setup
 - Verify your credentials work at [aps.com](https://www.aps.com/en/Authorization/Login).
 - APS rate-limits login attempts. Wait 5–10 minutes and try again.
@@ -250,7 +260,7 @@ Check **Settings → System → Logs** and filter for `aps_usage`. Common causes
 
 | Error | Cause | Fix |
 |-------|-------|-----|
-| `Authentication failed` | Wrong password / rate limited | Re-check credentials; wait 10 min |
+| `Authentication failed` | Wrong password / rate limited | Pause retries and verify web access before re-enabling |
 | `Connection error` | HA can't reach aps.com | Check HA network / DNS |
 | `No active service agreement` | All SAs have end dates | Open a GitHub issue with your account type |
 | `Login request blocked` | Imperva WAF challenge | Retry in 15 minutes (auto-recovers) |
@@ -305,7 +315,7 @@ This integration was reverse-engineered from the APS website (`aps.com`) and the
 ## Testing
 
 Run `python -m unittest discover -s tests -v` in an environment with Home Assistant
-installed. The tests use synthetic responses and require no APS login. For a registry test with Home Assistant 2026.2.3 and Python 3.13, run `PYTHONPATH=. python tests/registry_smoke.py`. It uses a temporary directory, mocks the APS API, and verifies a renamed entity survives reload.
+installed. The tests use synthetic responses and require no APS login. For a registry test with Home Assistant 2026.2.3 (Python 3.13) or 2026.12.3 (Python 3.14), run `PYTHONPATH=. python tests/registry_smoke.py`. It uses a temporary directory, mocks the APS API, and verifies a renamed entity survives reload.
 
 ## Contributing
 
