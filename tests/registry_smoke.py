@@ -1,0 +1,108 @@
+"""Exercise real Home Assistant registries with a mocked HTTP client.
+
+Run from the repository root with PYTHONPATH=. python tests/registry_smoke.py.
+Uses Home Assistant 2026.2 bootstrap internals and only temporary storage.
+"""
+
+import asyncio
+import tempfile
+from datetime import date
+from pathlib import Path
+from types import MappingProxyType
+from unittest.mock import AsyncMock, patch
+
+import test_billing as t
+from homeassistant import bootstrap, config_entries, core, loader, setup
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+
+from custom_components.aps_usage.api import APSUsageAPI
+
+
+async def main():
+    with tempfile.TemporaryDirectory() as d:
+        Path(d, "custom_components").symlink_to(Path("custom_components").resolve())
+        hass = core.HomeAssistant(str(Path(d).resolve()))
+        hass.config.skip_pip = True
+        loader.async_setup(hass)
+        hass.config_entries = config_entries.ConfigEntries(hass, {})
+        await loader.async_get_custom_components(hass)
+        await bootstrap.async_load_base_functionality(hass)
+        e = config_entries.ConfigEntry(
+            version=1,
+            minor_version=1,
+            domain="aps_usage",
+            entry_id="demo",
+            title="Example",
+            data={"username": "test", "password": "example"},
+            source="user",
+            options={},
+            unique_id="example",
+            discovery_keys=MappingProxyType({}),
+            subentries_data=[],
+        )
+        assert await setup.async_setup_component(hass, "aps_usage", {})
+        reg = er.async_get(hass)
+        await hass.config_entries.async_initialize()
+        with patch.object(hass.config_entries, "async_get_entry", return_value=e):
+            reg.async_get_or_create(
+                "sensor",
+                "aps_usage",
+                "demo_yesterday_kwh",
+                config_entry=e,
+                suggested_object_id="original_label",
+            )
+        with (
+            patch("custom_components.aps_usage.async_get_clientsession"),
+            patch.object(
+                APSUsageAPI,
+                "get_daily_usage",
+                new=AsyncMock(side_effect=lambda *_: t.usage_data()),
+            ),
+            patch.object(
+                APSUsageAPI,
+                "get_financial_data",
+                new=AsyncMock(return_value={"bill_segment_end_date": date(2027, 2, 8)}),
+            ),
+        ):
+            await hass.config_entries.async_add(e)
+            await hass.async_block_till_done()
+            print(e.state)
+            for i in range(2):
+                entities = er.async_entries_for_config_entry(reg, e.entry_id)
+                devices = dr.async_entries_for_config_entry(
+                    dr.async_get(hass), e.entry_id
+                )
+                print(
+                    "registered",
+                    len(entities),
+                    "devices",
+                    len(devices),
+                    "states",
+                    len([x for x in entities if hass.states.get(x.entity_id)]),
+                )
+                assert len(devices) == 1
+                assert (
+                    hass.states.get("sensor.aps_bill_segment_end_date").state
+                    == "2027-02-08"
+                )
+                assert (
+                    hass.states.get("sensor.aps_current_billing_cycle_kwh").state
+                    == "20.0"
+                )
+                assert all(entity.device_id == devices[0].id for entity in entities)
+                assert len(entities) == 8 + len(t.sensor.DETAILS) + len(
+                    t.binary_sensor.FLAGS
+                )
+                assert len({x.device_id for x in entities}) == 1
+                assert hass.states.get("sensor.original_label") is not None
+                if not i:
+                    assert await hass.config_entries.async_reload(e.entry_id)
+                    await hass.async_block_till_done()
+            assert await hass.config_entries.async_unload(e.entry_id)
+            print("unloaded")
+        await hass.async_stop(force=True)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

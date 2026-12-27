@@ -1,0 +1,102 @@
+"""Read APS statement and active electric service data without a yearly calendar."""
+
+from __future__ import annotations
+
+import math
+from datetime import date, datetime
+from typing import Any
+from zoneinfo import ZoneInfo
+
+ARIZONA = ZoneInfo("America/Phoenix")
+
+
+def parse_date(value: Any) -> date | None:
+    """APS returns ISO service dates and US-formatted payment dates."""
+    if isinstance(value, str):
+        for fmt in ("%Y-%m-%d", "%m-%d-%Y", "%m/%d/%Y", "%m-%d-%y"):
+            try:
+                return datetime.strptime(value.strip(), fmt).date()
+            except ValueError:
+                continue
+    return None
+
+
+def number(value: Any) -> float | None:
+    """Preserve explicit zeros and reject blanks and non-finite values."""
+    if isinstance(value, bool):
+        return None
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return None
+    return result if math.isfinite(result) else None
+
+
+def flag(value: Any) -> bool | None:
+    """Read bools, Y/N and true/false without treating 'false' as true."""
+    return {
+        "yes": True,
+        "no": False,
+        "y": True,
+        "n": False,
+        "true": True,
+        "false": False,
+        "1": True,
+        "0": False,
+    }.get(str(value).strip().lower())
+
+
+def billing_details(
+    service_list: dict, sa_id: str, sp_id: str, today: date
+) -> dict[str, Any]:
+    """Match the active service used for usage. Account bills may span services."""
+    if not isinstance(service_list, dict):
+        service_list = {}
+    services = [
+        service
+        for premise in service_list.get("premiseDetailsList") or []
+        if isinstance(premise, dict)
+        for service in premise.get("sASPDetails") or []
+        if isinstance(service, dict) and not service.get("sAEndDate")
+    ]
+    matches = [
+        s
+        for s in services
+        if sa_id
+        and sp_id
+        and str(s.get("sAID")) == str(sa_id)
+        and str(s.get("sPID")) == str(sp_id)
+    ]
+    latest = service_list.get("latestBillDetails") or {}
+    if not isinstance(latest, dict):
+        latest = {}
+    active = matches[0] if len(matches) == 1 else {}
+    end = parse_date(active.get("billSegmentEndDate"))
+    issued = parse_date(latest.get("billDate"))
+    days = number(latest.get("billPeriodbillingDays"))
+    # Never infer a meter read from the issue date or the usage chart's markers.
+    # An account-level bill is only a cross-check on a single active service.
+    conflict = len(services) == 1 and issued is not None and issued != end
+    if end is None or end > today or conflict:
+        end = None
+
+    return {
+        "bill_segment_end_date": end,
+        "service_start": parse_date(active.get("sAStartDate")),
+        "rate_plan_start": parse_date(active.get("sARatePlanEffDate")),
+        "bill_date": issued,
+        "billing_days": int(days) if days and days.is_integer() and days > 0 else None,
+        "read_type": latest.get("readType") or None,
+        "bill_past_due": flag(latest.get("isBillPastDue")),
+        "bill_ready": flag(latest.get("isBillReadyForview")),
+        "late_payment_charge_date": parse_date(latest.get("latePayChargeDate")),
+        "bill_average_temperature": number(latest.get("averageTemperature")),
+        "bill_beginning_balance": number(latest.get("billBeginingBalanceAmount")),
+        "bill_payments": number(latest.get("billTotalPaymentAmount")),
+        "bill_adjustments": number(latest.get("billTotalAdjustmentsAmount")),
+        "bill_corrections": number(latest.get("billTotalCorrectionsAmount")),
+        "bill_charges": number(latest.get("billTotalCurrentChargesAmount")),
+        "bill_ending_balance": number(latest.get("billEndingBalanceAmount")),
+        "auto_pay_date": parse_date(latest.get("autoPayExtractionDate")),
+        "auto_pay_amount": number(latest.get("autoPayAmount")),
+    }

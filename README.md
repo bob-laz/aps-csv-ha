@@ -10,6 +10,11 @@ A custom Home Assistant integration for **Arizona Public Service (APS)** custome
 
 ## Sensors
 
+One **APS Usage** service device groups the entities for each configured entry.
+The original eight sensors retain their entry-scoped unique IDs. Existing
+installations can keep their entity IDs, history and dashboard references.
+These are the original sensors:
+
 | Sensor | Entity ID | Unit | Description |
 |--------|-----------|------|-------------|
 | Yesterday kWh | `sensor.aps_yesterday_kwh` | kWh | Prior day's total electricity usage |
@@ -21,7 +26,52 @@ A custom Home Assistant integration for **Arizona Public Service (APS)** custome
 | Bill Due Date | `sensor.aps_bill_due_date` | date | Next payment due date |
 | Last Payment | `sensor.aps_last_payment` | USD | Most recent payment amount |
 
-All sensors update **every hour**. Energy sensors (kWh) are compatible with the [HA Energy Dashboard](https://www.home-assistant.io/docs/energy/).
+APS polls hourly. Daily readings can be incomplete or revised. The additional
+entities use the same coordinator and existing API responses.
+
+### Billing dates and demand
+
+- **APS Bill segment end date** (`sensor.aps_bill_segment_end_date`) reports the
+  latest posted meter-read boundary for the active service agreement and
+  service point. No yearly schedule or fixed day of the month is needed.
+  This date can arrive after the read. APS did not supply the next scheduled
+  read in the responses tested.
+- **APS Last bill date** and **APS Last billing period days** describe the
+  latest account statement. The integration requires a unique active service
+  match and rejects future dates. For a single service, a conflicting bill
+  date leaves the boundary unknown. Account-wide amounts can cover multiple
+  services.
+- **Current billing cycle kWh** includes reported daily usage from the
+  confirmed boundary date onward. This is an estimate at daily resolution.
+  The precise meter-read hour and a pending bill can affect reconciliation.
+  A missing boundary or a boundary before the available history produces
+  `unknown`. The chart's `billCycleDates` may include unrelated dates.
+- **Current cycle peak demand** (kW), **peak date** and **peak demand charge**
+  (USD) use the highest on-peak demand in completed APS daily records since
+  that boundary. The charge comes from the same row. Ties use the first date.
+  These figures can lag live meter readings. A posted date change automatically
+  recalculates the cycle from the fetched daily history.
+
+For automations, save the last processed boundary in a persistent helper.
+Only advance it on a valid, later date. When a bill arrives several days late,
+replay local demand readings since the new boundary before updating the peak.
+Blindly clearing a live tracker at statement arrival can discard an early peak.
+
+### Other entities
+
+| Group | Readings |
+| --- | --- |
+| Daily usage | Yesterday’s super off-peak kWh, on-peak demand and demand charge, average temperature, estimated/missing flags, latest usage date, rate plan |
+| Statement | Billing days, read type, average temperature, beginning and ending balances, payments, adjustments, corrections, current charges, ready and past-due flags |
+| Payments | New charges, last payment date, late charge date, AutoPay enrollment, withdrawal date and amount, budget billing enrollment |
+| Service | Service start and rate plan effective date |
+| Optional (disabled by default) | Overnight usage, estimated kWh by period, estimated energy charge, total and per-period energy charges |
+
+Use the device's entity list to enable optional fields when APS supplies them.
+Blank values remain unknown. Zero is a reading. Yesterday uses the previous
+Arizona calendar date, including on holidays. Monetary values are in USD.
+Daily charge fields may be empty for the entire plan. Cycle demand charges
+are estimates and should not be summed across days.
 
 ---
 
@@ -105,12 +155,13 @@ The integration will authenticate, auto-detect your active service agreement, an
 
 ## Energy Dashboard
 
-The energy kWh sensors are compatible with Home Assistant's built-in Energy Dashboard.
-
-To add them:
-1. Go to **Settings → Dashboards → Energy**.
-2. Under **Electricity grid → Grid consumption**, click **Add consumption**.
-3. Select `sensor.aps_current_billing_cycle_kwh` for billing-cycle tracking, or `sensor.aps_yesterday_kwh` for daily tracking.
+Use the current billing cycle kWh sensor for a resetting total. A change to
+the initial cycle selection can show up as a reset in long-term statistics.
+Yesterday, rolling totals, balances and individual payments are snapshots.
+They have no measurement state class because Home Assistant rejects that class
+for energy and monetary sensors. The entity IDs and recorded state history
+are preserved. For an existing install, review statistics before using
+corrected cycle totals in long-term energy reports.
 
 ---
 
@@ -130,6 +181,7 @@ All energy sensors carry these extra attributes:
 
 | Attribute | Example | Description |
 |-----------|---------|-------------|
+| `bill_cycle_dates` | `["2026-03-10", "2026-04-09"]` | Diagnostic dates in APS response order. May include non-billing markers. |
 | `rate_plan` | `R3-47` | APS rate plan code |
 
 ### Balance Sensor (`sensor.aps_current_balance`)
@@ -234,7 +286,7 @@ This integration was reverse-engineered from the APS website (`aps.com`) and the
 
 - The **active service agreement** is identified from `getSASPListByAccountID` as the entry with an empty `sAEndDate` field.
 
-- The response contains a `series` array (one entry per day) with `totalUsage`, `onPeakUsage`, `offPeakUsage`, temperature, and charge amounts, plus `billCycleDates` marking billing cycle boundaries.
+- The response contains a `series` array (one entry per day) with `totalUsage`, `onPeakUsage`, `offPeakUsage`, temperature, and charge amounts, plus `billCycleDates` (unverified chart markers).
 
 ### Financial Data
 - Extracted directly from the `GetAllUserDetails` response — `getAccountFinancialDetails` contains `currentBalance`, `dueDt`, `lastPayAmt`, `lastPayDt`, and `newCharges`. No additional API call is needed.
@@ -243,12 +295,17 @@ This integration was reverse-engineered from the APS website (`aps.com`) and the
 
 ## Privacy & Security
 
-- Credentials are stored in **Home Assistant's encrypted config entry storage**. They are never logged or transmitted to any third party.
+- Credentials are stored in **Home Assistant's config entry storage**. They are never logged or transmitted to any third party.
 - All network requests go directly to `www.aps.com` and `mobi.aps.com`.
 - The integration is **read-only** — it makes no changes to your APS account.
 - The integration uses `cryptography` (included with Home Assistant) for RSA password encryption.
 
 ---
+
+## Testing
+
+Run `python -m unittest discover -s tests -v` in an environment with Home Assistant
+installed. The tests use synthetic responses and require no APS login. For a registry test with Home Assistant 2026.2.3 and Python 3.13, run `PYTHONPATH=. python tests/registry_smoke.py`. It uses a temporary directory, mocks the APS API, and verifies a renamed entity survives reload.
 
 ## Contributing
 
