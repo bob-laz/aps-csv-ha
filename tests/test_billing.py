@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.components.sensor.const import DEVICE_CLASS_STATE_CLASSES
 
-from custom_components.aps_usage import APSDataCoordinator, binary_sensor, sensor
+from custom_components.aps_usage import binary_sensor, sensor
 from custom_components.aps_usage.api import APSApiError, APSUsageAPI, APSUsageData
 from custom_components.aps_usage.billing import (
     billing_details,
@@ -20,6 +20,7 @@ from custom_components.aps_usage.billing import (
     parse_date,
 )
 from custom_components.aps_usage.const import DOMAIN
+from custom_components.aps_usage.coordinator import APSDataCoordinator
 
 TODAY = date(2027, 2, 24)
 
@@ -297,15 +298,14 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
             coordinator.data = await APSDataCoordinator._async_update_data(coordinator)
         api.get_daily_usage.assert_awaited_once()
         api._session.get.assert_called_once()
-        entry = SimpleNamespace(entry_id="demo")
-        hass = SimpleNamespace(data={DOMAIN: {entry.entry_id: coordinator}})
+        entry = SimpleNamespace(entry_id="demo", runtime_data=coordinator)
         sensors = []
 
         def add(entities, **kwargs):
             sensors.extend(entities)
 
         for platform in (sensor, binary_sensor):
-            await platform.async_setup_entry(hass, entry, add)
+            await platform.async_setup_entry(None, entry, add)
         by_id = {entity.unique_id: entity for entity in sensors}
         self.assertEqual(len(by_id), len(sensors))
         for entity in sensors:
@@ -367,17 +367,16 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
         ids = set()
         for key in ("one", "two"):
             entities = []
-            entry = SimpleNamespace(entry_id=key)
             coordinator = SimpleNamespace(
                 data={"usage": usage_data(), "financial": {}}, last_update_success=True
             )
-            hass = SimpleNamespace(data={DOMAIN: {key: coordinator}})
+            entry = SimpleNamespace(entry_id=key, runtime_data=coordinator)
 
             def add(batch, collected=entities, **kwargs):
                 collected.extend(batch)
 
             for platform in (sensor, binary_sensor):
-                await platform.async_setup_entry(hass, entry, add)
+                await platform.async_setup_entry(None, entry, add)
             for e in entities:
                 self.assertEqual(device_ids(e), {(DOMAIN, key)})
                 self.assertNotIn(e.unique_id, ids)
@@ -461,7 +460,6 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
         from custom_components.aps_usage import async_setup_entry, async_unload_entry
 
         hass = SimpleNamespace(
-            data={},
             config_entries=SimpleNamespace(
                 async_forward_entry_setups=AsyncMock(),
                 async_unload_platforms=AsyncMock(return_value=True),
@@ -486,8 +484,8 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
                     hass.config_entries.async_forward_entry_setups.await_args.args[1],
                     [Platform.SENSOR, Platform.BINARY_SENSOR],
                 )
+                self.assertIs(entry.runtime_data, make.return_value)
                 self.assertTrue(await async_unload_entry(hass, entry))
-                self.assertNotIn("demo", hass.data[DOMAIN])
                 self.assertEqual(
                     hass.config_entries.async_unload_platforms.await_args.args[1],
                     [Platform.SENSOR, Platform.BINARY_SENSOR],
