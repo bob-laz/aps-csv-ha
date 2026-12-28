@@ -349,12 +349,17 @@ This integration was reverse-engineered from the APS website (`aps.com`) and the
 
 ## Testing
 
-Run `python -m unittest discover -s tests -v` in an environment with Home Assistant
-installed. The tests use synthetic responses and require no APS login. For a registry test with Home Assistant 2026.2.3 (Python 3.13) or 2026.12.3 (Python 3.14), run `PYTHONPATH=. python tests/registry_smoke.py`. It uses a temporary directory, mocks the APS API, and verifies a renamed entity survives reload. `PYTHONPATH=. python tests/statistics_smoke.py` checks the hourly import against a temporary recorder database.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run
+`scripts/check`. It runs the linter, the formatting check and all tests on the oldest
+supported and the latest Home Assistant, the same way as the checks on pull requests.
+`scripts/check fix` applies formatting, and `scripts/check help` lists the single checks.
+
+The tests use made-up responses and need no APS login. They include one against a real
+Home Assistant registry and one against a temporary recorder database.
 
 ## Contributing
 
-Pull requests are welcome! When reporting a bug, please include:
+Pull requests are welcome! Please run `scripts/check` first. When reporting a bug, please include:
 1. Your Home Assistant version (`Settings → About`)
 2. The integration version
 3. Relevant log entries (with **all credentials and account numbers redacted**)

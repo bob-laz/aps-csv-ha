@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Run the project's checks, the same way locally and in CI. Needs only uv.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export PYTHONPATH=. PYTHONDONTWRITEBYTECODE=1
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/check [COMMAND] [latest|minimum]
+
+  all         every check, on both Home Assistant versions (default)
+  lint        ruff's lint rules
+  format      formatting, without changing files
+  fix         apply ruff's safe fixes and formatting
+  unit        unit tests
+  registry    entities and device in a real Home Assistant registry
+  statistics  hourly import with a real recorder database
+
+The last three use the latest Home Assistant unless you add "minimum".
+EOF
+}
+
+ruff() { uv run --quiet --locked --only-group lint ruff "$@"; }
+
+# Each Home Assistant version has its own environment.
+python() {
+  if [ "$ha" = minimum ]; then
+    UV_PROJECT_ENVIRONMENT=.venv-minimum uv run --quiet --locked --python 3.13 \
+      --no-default-groups --group ha-minimum python "$@"
+  else
+    uv run --quiet --locked --no-default-groups --group ha-latest python "$@"
+  fi
+}
+
+run_all() {
+  local failed=0 job name pids=()
+  local jobs=(lint format "unit latest" "registry latest" "statistics latest"
+    "unit minimum" "registry minimum" "statistics minimum")
+  logs=$(mktemp -d)
+  trap 'rm -rf "$logs"' EXIT # logs is global so that this can still see it
+
+  # Install first, so that the parallel checks do not change the environments.
+  ruff --version >/dev/null
+  for ha in latest minimum; do
+    python -c 'import homeassistant.const as c; print("Home Assistant", c.__version__)'
+  done
+
+  for job in "${jobs[@]}"; do
+    # shellcheck disable=SC2086  # "unit latest" is two arguments
+    scripts/check $job >"$logs/$job" 2>&1 &
+    pids+=($!)
+  done
+  for i in "${!jobs[@]}"; do
+    name=${jobs[$i]}
+    if wait "${pids[$i]}"; then
+      echo "ok      $name"
+    else
+      failed=1
+      echo "FAILED  $name"
+      sed 's/^/        /' "$logs/$name"
+    fi
+  done
+  return $failed
+}
+
+ha=${2:-latest}
+case $ha in latest | minimum) ;; *) usage >&2 && exit 2 ;; esac
+
+case ${1:-all} in
+  all) run_all ;;
+  lint) ruff check . ;;
+  format) ruff format --check . ;;
+  fix) ruff check --fix . && ruff format . ;;
+  unit) python -m unittest discover -s tests ;;
+  registry) python tests/registry_smoke.py ;;
+  statistics) python tests/statistics_smoke.py ;;
+  help | -h | --help) usage ;;
+  *) usage >&2 && exit 2 ;;
+esac

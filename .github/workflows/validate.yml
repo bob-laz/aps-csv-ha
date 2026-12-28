@@ -39,51 +39,23 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
-      - run: uvx ruff@0.17.8 check custom_components tests
-      - run: uvx ruff@0.17.8 format --check custom_components tests
+      - run: scripts/check lint
+      - run: scripts/check format
+        if: ${{ !cancelled() }}
 
   tests:
-    name: Tests (Home Assistant ${{ matrix.name }})
+    name: Tests (Home Assistant ${{ matrix.homeassistant }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # Keep the minimum in step with hacs.json.
-          - name: minimum
-            python: "3.13"
-            homeassistant: homeassistant==2026.2.0
-          - name: latest
-            python: "3.14"
-            homeassistant: homeassistant
-    env:
-      PYTHONPATH: .
-      UV_PYTHON: ${{ matrix.python }}
+        homeassistant: [minimum, latest]
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
-      - name: Install Home Assistant
-        run: |
-          uv venv
-          uv pip install "${{ matrix.homeassistant }}"
-          # Home Assistant installs the recorder's requirements at runtime.
-          .venv/bin/python - > recorder-requirements.txt <<'PY'
-          import json
-          from pathlib import Path
-
-          import homeassistant
-
-          manifest = Path(homeassistant.__file__).parent / "components/recorder/manifest.json"
-          print("\n".join(json.loads(manifest.read_text())["requirements"]))
-          PY
-          uv pip install -r recorder-requirements.txt
-          .venv/bin/python -c "import homeassistant.const as c; print(c.__version__)"
-      - name: Unit tests
-        run: .venv/bin/python -m unittest discover -s tests
-      - name: Registry test
+      - run: scripts/check unit ${{ matrix.homeassistant }}
+      - run: scripts/check registry ${{ matrix.homeassistant }}
         if: ${{ !cancelled() }}
-        run: .venv/bin/python tests/registry_smoke.py
-      - name: Statistics test
+      - run: scripts/check statistics ${{ matrix.homeassistant }}
         if: ${{ !cancelled() }}
-        run: .venv/bin/python tests/statistics_smoke.py
