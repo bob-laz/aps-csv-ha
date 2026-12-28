@@ -16,8 +16,11 @@ All in `custom_components/aps_usage/`:
 - `offpeak.py`: weekends and APS holidays, which have no on-peak hours
 - `statistics.py`: imports hourly readings as external long-term statistics
 - `__init__.py`: setup and the hourly coordinator
+- `config_flow.py`: setup form, and the prompt when APS rejects the saved password
 - `entity.py`, `sensor.py`, `binary_sensor.py`: entities
 - `strings.json` and `translations/en.json`: must stay identical
+- `quality_scale.yaml`: self-assessment against Home Assistant's quality scale. Update a
+  rule's status when a change completes it.
 
 ## Checks
 
@@ -56,6 +59,8 @@ Change them together, then run `uv lock --project tests/minimum`.
   stored as statistics under the hour it was used, not as an entity.
 - Do not set `state_class: measurement` on energy or money sensors. Home Assistant rejects
   that combination.
+- Raise `APSInvalidCredentials` only when APS says the login is wrong. It stops polling
+  and asks the user for a password, so rate limits and outages must not cause it.
 - Keep requests to APS few: poll hourly, and pause between backfill requests.
 - Update `README.md` when entities, setup or requests to APS change.
 

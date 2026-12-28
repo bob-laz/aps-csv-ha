@@ -146,6 +146,10 @@ class APSAuthError(Exception):
     """Raised when APS authentication fails."""
 
 
+class APSInvalidCredentials(APSAuthError):
+    """Raised only when APS itself rejects the username or password."""
+
+
 class APSApiError(Exception):
     """Raised when the APS usage API fails or cannot be reached."""
 
@@ -360,10 +364,12 @@ class APSUsageAPI:
                 _cookie_lifetimes(resp),
             )
 
-        if not data.get("isLoginSuccess"):
-            raise APSAuthError(
+        if data.get("isLoginSuccess") is False:
+            raise APSInvalidCredentials(
                 f"APS credentials rejected: {data.get('error', 'unknown')}"
             )
+        if not data.get("isLoginSuccess"):
+            raise APSAuthError("APS login response did not say whether it worked")
 
         redirect_url: str = data.get(
             "redirectUrl",
