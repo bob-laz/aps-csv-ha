@@ -6,7 +6,7 @@ import base64
 import json
 import logging
 import urllib.parse
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import aiohttp
@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 
 from .billing import ARIZONA, billing_details, flag, number, parse_date
+from .offpeak import is_off_peak_day
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +44,18 @@ _USER_AGENT = (
 SITECORE_BASE = "https://www.aps.com"
 LOGIN_URL = f"{SITECORE_BASE}/api/sitecore/SitecoreReactApi/UserAuthentication"
 USER_DETAILS_URL = f"{SITECORE_BASE}/api/sitecore/sitecorereactapi/GetAllUserDetails"
+# aps.com calls this when its token expires, then reads the user details again.
+RENEW_URL = f"{SITECORE_BASE}/api/sitecore/sitecorereactapi/GenerateRefreshTokenDetails"
+# Stop using a token this long before it expires.
+TOKEN_MARGIN = timedelta(minutes=5)
+
+# Periods and demand that only exist on days with on-peak hours.
+WEEKDAY_FIELDS = (
+    "onPeakUsage",
+    "superOffPeakUsage",
+    "onPeakDemand",
+    "onPeakDemandChargeAmt",
+)
 
 # mobi.aps.com — daily usage charges (GET with query params, discovered from Dashboard.js)
 DAILY_USAGE_URL = "https://mobi.aps.com/ccb-billing/v1/getdailyusagecharges"
@@ -60,13 +73,21 @@ def _encrypt_password(password: str) -> str:
     return base64.b64encode(encrypted).decode("utf-8")
 
 
-def _token_lifetime(token: str) -> int | None:
-    """Return the seconds between a JWT's issue and expiry times."""
+def _token_expiry(token: str) -> datetime | None:
+    """Return when a JWT expires."""
     try:
         body = token.split(".")[1]
         claims = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-        return int(claims["exp"] - claims.get("iat", claims.get("nbf")))
-    except (IndexError, KeyError, TypeError, ValueError, AttributeError):
+        return datetime.fromtimestamp(claims["exp"], UTC)
+    except (
+        IndexError,
+        KeyError,
+        TypeError,
+        ValueError,
+        AttributeError,
+        OverflowError,
+        OSError,
+    ):
         return None
 
 
@@ -122,6 +143,23 @@ class APSUsageData:
         """Never borrow a different day's reading if APS omits a period."""
         return self.days.get(self.today - timedelta(days=1), {})
 
+    def yesterday_value(self, field: str) -> float | None:
+        """Return a reading, or zero for a period an off-peak day does not have.
+
+        Blank stays unknown when APS has posted no usage for the day, and when no day
+        has the field, because the plan may not have that period or charge.
+        """
+        value = number(self.yesterday.get(field))
+        if (
+            value is None
+            and field in WEEKDAY_FIELDS
+            and self.yesterday_kwh is not None
+            and is_off_peak_day(self.today - timedelta(days=1))
+            and any(number(row.get(field)) is not None for row in self.series)
+        ):
+            return 0.0
+        return value
+
     @staticmethod
     def total(row: dict) -> float | None:
         value = number(row.get("totalUsage"))
@@ -170,11 +208,11 @@ class APSUsageData:
 
     @property
     def on_peak_kwh_yesterday(self) -> float | None:
-        return number(self.yesterday.get("onPeakUsage"))
+        return self.yesterday_value("onPeakUsage")
 
     @property
     def off_peak_kwh_yesterday(self) -> float | None:
-        return number(self.yesterday.get("offPeakUsage"))
+        return self.yesterday_value("offPeakUsage")
 
     def cycle_peak(self) -> dict:
         """Return the largest reported daily on-peak demand and its own charge."""
@@ -334,15 +372,19 @@ class APSUsageAPI:
             )
         if token.lower().startswith("bearer "):
             token = token[7:]
+        expiry = _token_expiry(token) or datetime.now(UTC) + timedelta(hours=1)
 
         _LOGGER.debug(
-            "APS: Profile fields=%s token lifetime=%s s",
+            "APS: Profile fields=%s token expires=%s refresh_token filled=%s",
             sorted(profile),
-            _token_lifetime(token),
+            expiry,
+            bool(profile.get("refresh_token")),
         )
+        if expiry <= datetime.now(UTC):
+            raise APSAuthError("APS returned an expired token.")
 
         self._b2c_access_token = token
-        self._token_expiry = datetime.now() + timedelta(minutes=55)
+        self._token_expiry = expiry - TOKEN_MARGIN
         self._account_id = profile.get("AccountID")
         self._email = profile.get("emailAddress", "")
 
@@ -396,13 +438,37 @@ class APSUsageAPI:
         if self._b2c_access_token is None:
             await self.authenticate()
             return
-        if self._token_expiry and datetime.now() >= self._token_expiry:
-            _LOGGER.debug("APS: Token expired, refreshing.")
+        if self._token_expiry and datetime.now(UTC) >= self._token_expiry:
             try:
-                await self._fetch_user_details()
-            except APSAuthError:
-                _LOGGER.warning("APS: Refresh failed, re-authenticating.")
+                await self._renew()
+                _LOGGER.debug("APS: Session renewed without signing in")
+            except (APSAuthError, aiohttp.ClientError, TimeoutError) as err:
+                _LOGGER.debug("APS: Renewal failed (%s), signing in again", err)
                 await self.authenticate()
+
+    async def _renew(self) -> None:
+        """Ask APS for a new token using the session cookies, as aps.com does."""
+        old_token = self._b2c_access_token
+        async with self._session.get(
+            RENEW_URL,
+            headers={
+                "Accept": "application/json, text/plain, */*",
+                "Referer": f"{SITECORE_BASE}/en/Residential/Account/Overview/Dashboard",
+                "User-Agent": _USER_AGENT,
+            },
+        ) as resp:
+            raw = await resp.text()
+            _LOGGER.debug(
+                "APS: Renewal HTTP %s len=%d cookies=%s",
+                resp.status,
+                len(raw),
+                _cookie_lifetimes(resp),
+            )
+            if resp.status != 200:
+                raise APSAuthError(f"renewal returned HTTP {resp.status}")
+        await self._fetch_user_details()
+        if self._b2c_access_token == old_token:
+            raise APSAuthError("APS returned the same token")
 
     # ------------------------------------------------------------------
     # Data fetching

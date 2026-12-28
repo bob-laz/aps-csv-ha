@@ -78,8 +78,10 @@ not document what its "ready to view" flag means, so **Online bill** can read
 "Not ready" after a bill has been issued.
 
 Use the device's entity list to enable optional fields when APS supplies them.
-Blank values remain unknown. Zero is a reading, except for the last bill's
-average temperature, where APS sends 0 when it has no value. Yesterday uses the previous
+Blank values remain unknown, with one exception: after a weekend or an APS holiday,
+yesterday's on-peak usage, super off-peak usage, on-peak demand and demand charge
+read 0, because those periods do not exist on off-peak days. Zero is a reading,
+except for average temperatures, where APS sends 0 when it has no value. Yesterday uses the previous
 Arizona calendar date, including on holidays. Monetary values are in USD.
 Daily charge fields may be empty for the entire plan. Cycle demand charges
 are estimates and should not be summed across days.
@@ -300,6 +302,7 @@ This integration was reverse-engineered from the APS website (`aps.com`) and the
 2. **Login:** `POST https://www.aps.com/api/sitecore/SitecoreReactApi/UserAuthentication` — returns `{isLoginSuccess: true, redirectUrl: "..."}`.
 3. **Session establishment:** `GET {redirectUrl}` — establishes ASP.NET session cookies.
 4. **Token retrieval:** `GET https://www.aps.com/api/sitecore/sitecorereactapi/GetAllUserDetails` — returns the Azure AD B2C access token (`B2C_AccessToken`), account details, and `getSASPListByAccountID` containing all service agreements with meter numbers.
+5. **Renewal:** the token lasts one hour. When it expires, `GET https://www.aps.com/api/sitecore/sitecorereactapi/GenerateRefreshTokenDetails` asks for a new one with the session cookies, as the website does. If that fails, the integration signs in again.
 
 ### Usage Data
 - Endpoint discovered in `Accounts/Dashboard.js` (loaded by the APS account dashboard page):
