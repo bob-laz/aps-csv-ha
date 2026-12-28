@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import logging
 import re
@@ -140,6 +141,11 @@ def _cookie_lifetimes(*responses: aiohttp.ClientResponse) -> dict[str, str]:
         for resp in responses
         for name, cookie in resp.cookies.items()
     }
+
+
+def account_key(account_id: Any) -> str:
+    """Stable per account, for IDs that must not contain the account number."""
+    return hashlib.sha256(str(account_id).encode()).hexdigest()[:8]
 
 
 class APSAuthError(Exception):

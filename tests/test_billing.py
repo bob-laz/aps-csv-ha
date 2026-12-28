@@ -12,7 +12,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from homeassistant.components.sensor.const import DEVICE_CLASS_STATE_CLASSES
 
 from custom_components.aps_usage import binary_sensor, sensor
-from custom_components.aps_usage.api import APSApiError, APSUsageAPI, APSUsageData
+from custom_components.aps_usage.api import (
+    APSApiError,
+    APSUsageAPI,
+    APSUsageData,
+    account_key,
+)
 from custom_components.aps_usage.billing import (
     billing_details,
     flag,
@@ -298,7 +303,8 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
             coordinator.data = await APSDataCoordinator._async_update_data(coordinator)
         api.get_daily_usage.assert_awaited_once()
         api._session.get.assert_called_once()
-        entry = SimpleNamespace(entry_id="demo", runtime_data=coordinator)
+        entry = SimpleNamespace(unique_id="demo", runtime_data=coordinator)
+        prefix = account_key("demo") + "_"
         sensors = []
 
         def add(entities, **kwargs):
@@ -309,7 +315,7 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
         by_id = {entity.unique_id: entity for entity in sensors}
         self.assertEqual(len(by_id), len(sensors))
         for entity in sensors:
-            self.assertEqual(device_ids(entity), {(DOMAIN, "demo")})
+            self.assertEqual(device_ids(entity), {(DOMAIN, account_key("demo"))})
             self.assertTrue(defined_name(entity))
             self.assertTrue(entity.available)
             if isinstance(entity, sensor.SensorEntity):
@@ -331,20 +337,22 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
             "due_date",
             "last_payment",
         ):
-            self.assertIn("demo_" + suffix, by_id)
+            self.assertIn(prefix + suffix, by_id)
         self.assertEqual(
-            by_id["demo_bill_segment_end_date"].native_value, date(2027, 2, 8)
+            by_id[prefix + "bill_segment_end_date"].native_value, date(2027, 2, 8)
         )
-        self.assertEqual(by_id["demo_billing_days"].native_value, 29)
-        self.assertEqual(by_id["demo_bill_charges"].native_value, 12.5)
-        self.assertEqual(by_id["demo_new_charges"].native_value, 0)
-        self.assertTrue(by_id["demo_auto_pay"].is_on)
-        self.assertFalse(by_id["demo_bill_past_due"].is_on)
-        self.assertFalse(by_id["demo_hasEstimatedData"].is_on)
-        self.assertTrue(by_id["demo_hasMissingData"].is_on)
-        self.assertEqual(by_id["demo_yesterday_super_off_peak"].native_value, 0)
+        self.assertEqual(by_id[prefix + "billing_days"].native_value, 29)
+        self.assertEqual(by_id[prefix + "bill_charges"].native_value, 12.5)
+        self.assertEqual(by_id[prefix + "new_charges"].native_value, 0)
+        self.assertTrue(by_id[prefix + "auto_pay"].is_on)
+        self.assertFalse(by_id[prefix + "bill_past_due"].is_on)
+        self.assertFalse(by_id[prefix + "hasEstimatedData"].is_on)
+        self.assertTrue(by_id[prefix + "hasMissingData"].is_on)
+        self.assertEqual(by_id[prefix + "yesterday_super_off_peak"].native_value, 0)
         self.assertEqual(
-            by_id["demo_current_cycle_kwh"].extra_state_attributes["bill_cycle_dates"],
+            by_id[prefix + "current_cycle_kwh"].extra_state_attributes[
+                "bill_cycle_dates"
+            ],
             ["2027-01-09", "2027-02-08", "2027-02-23"],
         )
         coordinator.last_update_success = False
@@ -370,7 +378,7 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
             coordinator = SimpleNamespace(
                 data={"usage": usage_data(), "financial": {}}, last_update_success=True
             )
-            entry = SimpleNamespace(entry_id=key, runtime_data=coordinator)
+            entry = SimpleNamespace(unique_id=key, runtime_data=coordinator)
 
             def add(batch, collected=entities, **kwargs):
                 collected.extend(batch)
@@ -378,7 +386,7 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
             for platform in (sensor, binary_sensor):
                 await platform.async_setup_entry(None, entry, add)
             for e in entities:
-                self.assertEqual(device_ids(e), {(DOMAIN, key)})
+                self.assertEqual(device_ids(e), {(DOMAIN, account_key(key))})
                 self.assertNotIn(e.unique_id, ids)
                 ids.add(e.unique_id)
                 if isinstance(e, sensor.SensorEntity):

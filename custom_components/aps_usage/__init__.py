@@ -26,7 +26,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: APSConfigEntry) -> bool:
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    statistics = APSStatistics(hass, api)
+    statistics = APSStatistics(hass, api, entry.data[CONF_USERNAME])
 
     @callback
     def import_statistics() -> None:

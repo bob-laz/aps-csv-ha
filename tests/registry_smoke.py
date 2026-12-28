@@ -18,7 +18,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.recorder import async_initialize_recorder
 from homeassistant.util import slugify
 
-from custom_components.aps_usage.api import APSUsageAPI
+from custom_components.aps_usage.api import APSUsageAPI, account_key
 from custom_components.aps_usage.statistics import APSStatistics
 
 
@@ -84,7 +84,7 @@ async def main():
 
                 def registered_state(suffix, registry=reg):
                     entity_id = registry.async_get_entity_id(
-                        "sensor", "aps_usage", f"demo_{suffix}"
+                        "sensor", "aps_usage", f"{account_key('example')}_{suffix}"
                     )
                     assert entity_id
                     return hass.states.get(entity_id).state

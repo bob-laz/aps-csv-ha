@@ -3,12 +3,15 @@
 import json
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 from homeassistant import bootstrap, config_entries, core, loader, setup
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.recorder import async_initialize_recorder
 
 from custom_components.aps_usage.api import (
@@ -147,9 +150,6 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result["type"], "abort")
                 self.assertEqual(result["reason"], "already_configured")
         self.assertEqual(len(self.entries()), 1)
-        self.account = "account-2"
-        result = await self.submit(username="other")
-        self.assertEqual(result["type"], "create_entry")
 
     async def test_rejected_password_stops_polling_and_asks(self):
         await self.submit()
@@ -206,3 +206,60 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["reason"], "wrong_account")
         self.assertEqual(entry.data, LOGIN)
         self.assertEqual(entry.unique_id, "account-1")
+
+    async def test_accounts_have_their_own_devices_and_statistics(self):
+        usernames = ["example", "other@example.com"]
+        with patch(
+            f"custom_components.{DOMAIN}.APSStatistics", wraps=APSStatistics
+        ) as statistics:
+            for username in usernames:
+                self.account = f"account of {username}"
+                await self.submit(username=username)
+        self.assertEqual(
+            [call.args[2] for call in statistics.call_args_list], usernames
+        )
+        found = set()
+        for entry in self.entries():
+            self.assertIs(entry.state, ConfigEntryState.LOADED)
+            [device] = dr.async_entries_for_config_entry(
+                dr.async_get(self.hass), entry.entry_id
+            )
+            self.assertEqual(device.name, "APS Usage")
+            entities = er.async_entries_for_config_entry(
+                er.async_get(self.hass), entry.entry_id
+            )
+            self.assertEqual({e.device_id for e in entities}, {device.id})
+            found.add(device.id)
+        self.assertEqual(len(found), 2)
+
+    async def test_statistic_names_include_the_username(self):
+        stats = APSStatistics(self.hass, MagicMock(), "example")
+        stats._sum_before = AsyncMock(return_value=(0.0, True))
+        with patch(
+            f"custom_components.{DOMAIN}.statistics.async_add_external_statistics"
+        ) as add:
+            await stats._write("account", {date(2027, 2, 1): {}})
+        names = [call.args[1]["name"] for call in add.call_args_list]
+        self.assertEqual(names[0], "APS hourly usage (example)")
+        self.assertTrue(all(name.endswith(" (example)") for name in names))
+
+    async def test_adding_an_account_again_restores_its_entities(self):
+        self.account = "1234567890"
+        await self.submit()
+        registry = er.async_get(self.hass)
+        renamed = "sensor.my_usage"
+        registry.async_update_entity(
+            "sensor.aps_usage_yesterday_usage", new_entity_id=renamed
+        )
+        [entry] = self.entries()
+        before = {e.entity_id: e.unique_id for e in registry.entities.values()}
+        self.assertIn(renamed, before)
+        self.assertNotIn("1234567890", "".join(before.values()))
+
+        await self.hass.config_entries.async_remove(entry.entry_id)
+        await self.hass.async_block_till_done()
+        self.assertEqual(len(registry.entities), 0)
+        await self.submit()
+        self.assertNotEqual(self.entries()[0].entry_id, entry.entry_id)
+        after = {e.entity_id: e.unique_id for e in registry.entities.values()}
+        self.assertEqual(after, before)

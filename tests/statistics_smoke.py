@@ -78,7 +78,7 @@ async def main():
             return days
 
         with patch("custom_components.aps_usage.statistics.asyncio.sleep", AsyncMock()):
-            stats = APSStatistics(hass, api)
+            stats = APSStatistics(hass, api, "example")
             await stats.async_update(usage([24, 24, 24]))
             rows = await stored("usage")
             assert len(rows) == 72 and rows[-1]["sum"] == 72
@@ -100,7 +100,7 @@ async def main():
             assert (await stored("usage"))[-1]["sum"] == 96
 
             # After a restart, recent days are read again without counting twice.
-            stats = APSStatistics(hass, api)
+            stats = APSStatistics(hass, api, "example")
             await stats.async_update(usage([24, 48, 24]))
             assert requested() == [20, 21, 22]
             assert (await stored("usage"))[-1]["sum"] == 96

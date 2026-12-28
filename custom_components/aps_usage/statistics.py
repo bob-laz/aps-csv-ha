@@ -10,7 +10,6 @@ github.com/damianharouff/aps-csv-ha (both MIT).
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 import re
 from datetime import date, datetime, timedelta
@@ -31,7 +30,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import EnergyConverter
 
-from .api import APSUsageAPI, APSUsageData
+from .api import APSUsageAPI, APSUsageData, account_key
 from .billing import ARIZONA, number
 from .const import (
     DOMAIN,
@@ -107,9 +106,10 @@ def hourly_usage(response: dict, labels_end: bool | None = None) -> tuple[Hours,
 class APSStatistics:
     """Keeps the hourly statistics of one APS account up to date."""
 
-    def __init__(self, hass: HomeAssistant, api: APSUsageAPI) -> None:
+    def __init__(self, hass: HomeAssistant, api: APSUsageAPI, username: str) -> None:
         self.hass = hass
         self.api = api
+        self._username = username
         self._lock = asyncio.Lock()
         self._labels_end: bool | None = None
         self._failed = False
@@ -120,8 +120,7 @@ class APSStatistics:
     @staticmethod
     def statistic_id(account_id: str, key: str) -> str:
         """Stable per account, without exposing the account number."""
-        digest = hashlib.sha256(str(account_id).encode()).hexdigest()[:8]
-        return f"{DOMAIN}:{digest}_{key}"
+        return f"{DOMAIN}:{account_key(account_id)}_{key}"
 
     async def async_update(self, usage: APSUsageData) -> None:
         """Import new and revised days. Never lets a failure reach the sensors."""
@@ -218,7 +217,8 @@ class APSStatistics:
             metadata = StatisticMetaData(
                 mean_type=StatisticMeanType.NONE,
                 has_sum=True,
-                name=name,
+                # Unlike a device, a statistic cannot be renamed to tell accounts apart.
+                name=f"{name} ({self._username})",
                 source=DOMAIN,
                 statistic_id=statistic_id,
                 unit_class=EnergyConverter.UNIT_CLASS,
