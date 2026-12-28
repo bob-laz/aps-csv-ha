@@ -9,6 +9,8 @@ import json
 import logging
 import re
 import urllib.parse
+from collections.abc import AsyncIterator
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -353,6 +355,13 @@ class APSUsageData:
         return self._sum(start, end)
 
 
+def _dicts(rows: Any) -> list[dict[str, Any]]:
+    """Return the readable rows, so that diagnostics survive an odd response."""
+    if not isinstance(rows, list):
+        return []
+    return [row for row in rows if isinstance(row, dict)]
+
+
 class APSUsageAPI:
     """APS Usage API — uses web B2C token with mobi.aps.com billing endpoints."""
 
@@ -393,12 +402,30 @@ class APSUsageAPI:
         if result != 200:
             seen["last_not_200"] = seen["last"]
 
+    @asynccontextmanager
+    async def _recorded(
+        self, name: str, request: AbstractAsyncContextManager[aiohttp.ClientResponse]
+    ) -> AsyncIterator[aiohttp.ClientResponse]:
+        """Make a request and record how it went, also when there is no response."""
+        result: int | str = "no response"
+        try:
+            async with request as resp:
+                result = resp.status
+                yield resp
+        except (aiohttp.ClientError, TimeoutError) as err:
+            if not isinstance(err, aiohttp.ClientResponseError):
+                result = type(err).__name__
+            raise
+        finally:
+            self._record(name, result)
+
     def summary(self) -> dict[str, Any]:
         """Describe the connection without anything that identifies the account."""
+        premises = _dicts(self._premises)
         agreements = [
             service
-            for premise in self._premises
-            for service in premise.get("sASPDetails") or []
+            for premise in premises
+            for service in _dicts(premise.get("sASPDetails"))
         ]
         return {
             "requests": self._requests,
@@ -406,7 +433,7 @@ class APSUsageAPI:
             and datetime.now(UTC) < self._token_expiry,
             "has_refresh_token": bool(self._refresh_token),
             "billing_from_website": self._web_session,
-            "premises": len(self._premises),
+            "premises": len(premises),
             "service_agreements": len(agreements),
             "active_service_agreements": sum(
                 bool(service.get("sAID")) and not service.get("sAEndDate")
@@ -430,18 +457,20 @@ class APSUsageAPI:
         _LOGGER.debug("APS: Authenticating user")
 
         # Step 1: Login
-        async with self._session.post(
-            LOGIN_URL,
-            json={"username": self._username, "password": encrypted_pw},
-            headers={
-                "Content-Type": "application/json",
-                "Accept": "application/json, text/plain, */*",
-                "Origin": SITECORE_BASE,
-                "Referer": f"{SITECORE_BASE}/en/Authorization/Login",
-                "User-Agent": _USER_AGENT,
-            },
+        async with self._recorded(
+            "sign_in",
+            self._session.post(
+                LOGIN_URL,
+                json={"username": self._username, "password": encrypted_pw},
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json, text/plain, */*",
+                    "Origin": SITECORE_BASE,
+                    "Referer": f"{SITECORE_BASE}/en/Authorization/Login",
+                    "User-Agent": _USER_AGENT,
+                },
+            ),
         ) as resp:
-            self._record("sign_in", resp.status)
             raw = await resp.text()
             try:
                 data = json.loads(raw)
@@ -474,16 +503,18 @@ class APSUsageAPI:
         )
 
         # Step 2: Follow redirect to establish server-side session
-        async with self._session.get(
-            redirect_url,
-            headers={
-                "Accept": "text/html,application/xhtml+xml,*/*;q=0.9",
-                "Referer": f"{SITECORE_BASE}/en/Authorization/Login",
-                "User-Agent": _USER_AGENT,
-            },
-            allow_redirects=True,
+        async with self._recorded(
+            "sign_in_session",
+            self._session.get(
+                redirect_url,
+                headers={
+                    "Accept": "text/html,application/xhtml+xml,*/*;q=0.9",
+                    "Referer": f"{SITECORE_BASE}/en/Authorization/Login",
+                    "User-Agent": _USER_AGENT,
+                },
+                allow_redirects=True,
+            ),
         ) as resp:
-            self._record("sign_in_session", resp.status)
             _LOGGER.debug(
                 "APS: Session established (HTTP %s) cookies=%s",
                 resp.status,
@@ -496,16 +527,18 @@ class APSUsageAPI:
 
     async def _fetch_user_details(self) -> None:
         """Call GetAllUserDetails and extract token, account ID, and active SASP."""
-        async with self._session.get(
-            USER_DETAILS_URL,
-            headers={
-                "Content-Type": "application/json",
-                "Accept": "application/json, text/plain, */*",
-                "Referer": f"{SITECORE_BASE}/en/Residential/Account/Overview/Dashboard",
-                "User-Agent": _USER_AGENT,
-            },
+        async with self._recorded(
+            "GetAllUserDetails",
+            self._session.get(
+                USER_DETAILS_URL,
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json, text/plain, */*",
+                    "Referer": f"{SITECORE_BASE}/en/Residential/Account/Overview/Dashboard",
+                    "User-Agent": _USER_AGENT,
+                },
+            ),
         ) as resp:
-            self._record("GetAllUserDetails", resp.status)
             raw = await resp.text()
             _LOGGER.debug(
                 "APS: GetAllUserDetails HTTP %s len=%d", resp.status, len(raw)
@@ -626,17 +659,19 @@ class APSUsageAPI:
         client_id = claims.get("azp") or claims.get("aud")
         if not self._refresh_token or not client_id:
             raise APSAuthError("missing refresh details")
-        async with self._session.post(
-            TOKEN_URL,
-            data={
-                "grant_type": "refresh_token",
-                "client_id": client_id,
-                "refresh_token": self._refresh_token,
-            },
-            headers={"Accept": "application/json"},
-            allow_redirects=False,
+        async with self._recorded(
+            "token_refresh",
+            self._session.post(
+                TOKEN_URL,
+                data={
+                    "grant_type": "refresh_token",
+                    "client_id": client_id,
+                    "refresh_token": self._refresh_token,
+                },
+                headers={"Accept": "application/json"},
+                allow_redirects=False,
+            ),
         ) as resp:
-            self._record("token_refresh", resp.status)
             try:
                 data = json.loads(await resp.text())
             except ValueError:
@@ -968,6 +1003,9 @@ class APSUsageAPI:
             if not isinstance(err, aiohttp.ClientResponseError):
                 self._record(name, type(err).__name__)
             raise APSApiError("Failed to reach the APS API") from err
+        except TimeoutError as err:
+            self._record(name, type(err).__name__)
+            raise
         if not isinstance(data, dict):
             raise APSApiError("Invalid APS API response")
         return data
@@ -1073,16 +1111,18 @@ class APSUsageAPI:
 
     async def _account_from_session(self) -> dict[str, Any]:
         """Read profile and account details with the aps.com session."""
-        async with self._session.get(
-            USER_DETAILS_URL,
-            headers={
-                "Content-Type": "application/json",
-                "Accept": "application/json, text/plain, */*",
-                "Referer": f"{SITECORE_BASE}/en/Residential/Account/Overview/Dashboard",
-                "User-Agent": _USER_AGENT,
-            },
+        async with self._recorded(
+            "GetAllUserDetails",
+            self._session.get(
+                USER_DETAILS_URL,
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json, text/plain, */*",
+                    "Referer": f"{SITECORE_BASE}/en/Residential/Account/Overview/Dashboard",
+                    "User-Agent": _USER_AGENT,
+                },
+            ),
         ) as resp:
-            self._record("GetAllUserDetails", resp.status)
             resp.raise_for_status()
             raw = await resp.text()
 

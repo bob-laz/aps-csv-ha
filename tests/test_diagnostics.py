@@ -67,6 +67,13 @@ USAGE = {
 }
 
 
+def no_reply(error):
+    """Fail as aiohttp does, on opening the connection."""
+    context = reply({})
+    context.__aenter__.side_effect = error
+    return context
+
+
 def make_entry():
     api = APSUsageAPI(MagicMock(), SECRETS["username"], SECRETS["password"])
     coordinator = SimpleNamespace(
@@ -157,6 +164,52 @@ class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
                 result["api"]["requests"][name]["last"]["result"],
                 "ClientConnectionError",
             )
+
+    async def test_requests_without_a_response_are_recorded(self):
+        for error in (aiohttp.ClientConnectionError("SECRET"), TimeoutError("SECRET")):
+            for failing, method in (
+                ("sign_in", "post"),
+                ("sign_in_session", "get"),
+                ("GetAllUserDetails", "get"),
+                ("token_refresh", "post"),
+                ("getdailyusagecharges", "get"),
+            ):
+                with self.subTest(failing=failing, error=error):
+                    api, entry = make_entry()
+                    api._session.post.return_value = reply({"isLoginSuccess": True})
+                    api._session.get.return_value = reply(DETAILS)
+                    call = api.authenticate
+                    if failing == "GetAllUserDetails":
+                        api._session.get.side_effect = [reply({}), no_reply(error)]
+                    else:
+                        getattr(api._session, method).return_value = no_reply(error)
+                    if failing == "token_refresh":
+                        api._b2c_access_token = token(LATER)
+                        api._refresh_token = "SECRET"
+                        call = api._refresh
+                    elif failing == "getdailyusagecharges":
+                        api._b2c_access_token = token(LATER)
+                        api._token_expiry = datetime.now(UTC) + timedelta(hours=1)
+                        api._sa_id, api._sp_id = SERVICE["sAID"], SERVICE["sPID"]
+                        call = api.get_daily_usage
+                    with self.assertRaises(Exception):  # noqa: B017
+                        await call()
+                    seen = (await self.diagnose(entry))["api"]["requests"][failing]
+                    self.assertEqual(seen["count"], 1)
+                    self.assertEqual(seen["last"]["result"], type(error).__name__)
+
+    async def test_odd_account_data_does_not_break_the_file(self):
+        api, entry = make_entry()
+        for premises, agreements in (
+            (None, 0),
+            ("SECRET", 0),
+            (["SECRET", None, {"sASPDetails": "SECRET"}], 0),
+            ([{"sASPDetails": [None, "SECRET", SERVICE]}], 1),
+        ):
+            with self.subTest(premises=premises):
+                api._premises = premises
+                result = await self.diagnose(entry)
+                self.assertEqual(result["api"]["service_agreements"], agreements)
 
     async def test_not_loaded(self):
         self.assertEqual(
