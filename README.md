@@ -31,8 +31,8 @@ The new entities start without the old ones' history.
 | Yesterday usage | `sensor.aps_usage_yesterday_usage` | kWh | Prior day's total electricity usage |
 | Yesterday on-peak usage | `sensor.aps_usage_yesterday_on_peak_usage` | kWh | Prior day's on-peak (4–7 PM weekdays) usage |
 | Yesterday off-peak usage | `sensor.aps_usage_yesterday_off_peak_usage` | kWh | Prior day's off-peak usage |
-| Current cycle usage | `sensor.aps_usage_current_cycle_usage` | kWh | Total kWh since current billing cycle started |
-| Last 30 days usage | `sensor.aps_usage_last_30_days_usage` | kWh | Rolling 30-day energy total |
+| Current cycle usage | `sensor.aps_usage_current_cycle_usage` | kWh | Total kWh since current billing cycle started, including today's hours so far |
+| Last 30 days usage | `sensor.aps_usage_last_30_days_usage` | kWh | Total of the last 30 complete days that APS has posted, without today |
 | Current balance | `sensor.aps_usage_current_balance` | USD | Outstanding bill amount |
 | Bill due date | `sensor.aps_usage_bill_due_date` | date | Next payment due date |
 | Last payment amount | `sensor.aps_usage_last_payment_amount` | USD | Most recent payment amount |
@@ -200,6 +200,17 @@ makes one request per day of usage. After that, new days are added as APS posts
 them, and the last three days are read again when APS changes a daily total. Hours
 missing from a partial day are stored as 0 until APS fills them in.
 
+One more request adds older hours to **APS hourly usage**, up to a year back but not
+from before your service began. This happens once, also for an existing install, and
+moves the stored sums up without changing any hour's usage. The older hours:
+
+- have no on-peak and off-peak split, so the other three statistics start later
+- can include hours that APS estimated, which it does not mark here
+- are about 0.1 to 0.3% higher than the daily totals, because APS rounds them less
+- are left out, not stored as 0, where APS has none
+
+If that request fails, it is tried again a day later or after a restart.
+
 In the Energy dashboard, use either the total or the separate periods, and do not
 add them next to another meter that measures the same usage: it would be counted
 twice.
@@ -223,7 +234,7 @@ All energy sensors carry these extra attributes:
 |-----------|---------|-------------|
 | `account_id` | `1234567890` | APS account number |
 | `premise_address` | `123 E EXAMPLE ST...` | Service address |
-| `latest_data_date` | `2026-05-13` | Date of most recent data |
+| `latest_data_date` | `2026-05-13` | Last complete day with usage, never today |
 | `bill_cycle_start` | `2026-04-09` | Start of current billing cycle |
 
 `sensor.aps_usage_current_cycle_usage` also includes:
@@ -355,7 +366,7 @@ This integration was reverse-engineered from the APS website (`aps.com`) and the
 
 - The response contains a `series` array (one entry per day) with `totalUsage`, `onPeakUsage`, `offPeakUsage`, temperature, and charge amounts, plus `billCycleDates` (unverified chart markers).
 
-- Hourly readings come from `gethourlyusagecharges` on the same host, which takes a single `date`.
+- Hourly readings come from `gethourlyusagecharges` on the same host, which takes a single `date`. Older ones come from `customeraccountservices/v1/getsimpleusagedata`, one request for up to 365 days of total usage.
 
 ### Financial Data
 - Extracted from the `GetAllUserDetails` response, or from `customeraccountservices/v1/GetAccountDetails` on `mobi.aps.com` after a token refresh — `getAccountFinancialDetails` contains `currentBalance`, `dueDt`, `lastPayAmt`, `lastPayDt`, and `newCharges`.

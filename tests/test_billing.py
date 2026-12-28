@@ -3,7 +3,7 @@
 import base64
 import json
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from http.cookies import SimpleCookie
 from pathlib import Path
 from types import SimpleNamespace
@@ -237,11 +237,38 @@ class BillingTests(unittest.TestCase):
         usage.today = date(2027, 2, 27)
         self.assertIsNone(usage.yesterday_kwh)
         self.assertIsNone(usage.off_peak_kwh_yesterday)
-        self.assertEqual(usage.period_kwh(2), None)
-        self.assertEqual(usage.period_kwh(5), 8)
         self.assertIsNone(parse_date("2026-13-01"))
         self.assertIsNone(parse_date(False))
         self.assertIsNone(number(True))
+
+    def test_latest_date_is_never_today(self):
+        # APS says nothing is missing from a day that has only begun.
+        rows = [
+            {"date": "2027-02-23", "totalUsage": 8},
+            {"date": "2027-02-24", "totalUsage": 1, "hasMissingData": "false"},
+        ]
+        usage = APSUsageData(rows, [], *[""] * 5, today=TODAY)
+        self.assertEqual(usage.latest_date, "2027-02-23")
+        usage.today = date(2027, 2, 25)
+        self.assertEqual(usage.latest_date, "2027-02-24")
+        usage.today = date(2027, 2, 23)
+        self.assertIsNone(usage.latest_date)
+
+    def test_period_covers_complete_days_only(self):
+        rows = [
+            {"date": (TODAY - timedelta(days=n)).isoformat(), "totalUsage": 10}
+            for n in range(40)
+        ]
+        rows[0]["totalUsage"] = 1  # today's first hour
+        usage = APSUsageData(rows, [], *[""] * 5, today=TODAY)
+        self.assertEqual(usage.period_kwh(30), 300)
+        # The cycle total is a running one, so it does include today.
+        usage.cycle_start = TODAY - timedelta(days=2)
+        self.assertEqual(usage.current_cycle_kwh, 21)
+        # Still 30 days while APS has not posted yesterday.
+        rows[1]["totalUsage"] = ""
+        self.assertEqual(usage.period_kwh(30), 300)
+        self.assertIsNone(APSUsageData(rows[:2], [], *[""] * 5, TODAY).period_kwh(30))
 
     def test_end_of_year_and_revision(self):
         rows = [

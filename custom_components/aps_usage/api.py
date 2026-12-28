@@ -77,6 +77,9 @@ WEEKDAY_FIELDS = (
 # mobi.aps.com — daily usage charges (GET with query params, discovered from Dashboard.js)
 DAILY_USAGE_URL = "https://mobi.aps.com/ccb-billing/v1/getdailyusagecharges"
 HOURLY_USAGE_URL = "https://mobi.aps.com/ccb-billing/v1/gethourlyusagecharges"
+# Total usage per hour for up to a year. A read, although it is a POST.
+HOURLY_RANGE_URL = "https://mobi.aps.com/customeraccountservices/v1/getsimpleusagedata"
+HOURLY_RANGE_TIMEOUT_SECONDS = 150
 # The account details in GetAllUserDetails, for a token instead of a web session
 ACCOUNT_DETAILS_URL = (
     "https://mobi.aps.com/customeraccountservices/v1/GetAccountDetails"
@@ -86,6 +89,9 @@ BILL_HISTORY_URL = (
 )
 # Long enough to include the last bill, even if one is late
 BILL_HISTORY_DAYS = 120
+
+# Requests that the usage and billing sensors do not depend on
+OPTIONAL_TIMEOUT_SECONDS = 30
 
 # CSS_USER constant from Accounts/Dashboard.js bundle
 CSS_USER = "APSCOM"
@@ -134,6 +140,28 @@ def _account(data: Any) -> dict[str, Any]:
     for key in ("getAccountDetailsResponse", "getAccountDetailsRes"):
         data = data.get(key) if isinstance(data, dict) else None
     return data if isinstance(data, dict) else {}
+
+
+def _unwrap(status: int, data: Any, *keys: str) -> dict[str, Any]:
+    """Return the inner part of an optional response, or raise if it is an error."""
+    if status != 200:
+        raise APSApiError(f"APS API returned HTTP {status}")
+    for key in keys:
+        data = data.get(key) if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        raise APSApiError(f"{keys[-1] if keys else 'response'} missing")
+    # APS can report an error with HTTP 200.
+    if str(data.get("returnCode") or "").strip():
+        raise APSApiError("APS answered with a return code")
+    return data
+
+
+def _rows(data: dict[str, Any], key: str) -> list[Any]:
+    """Return a list from an optional response, or raise if it is missing."""
+    rows = data.get(key)
+    if not isinstance(rows, list):
+        raise APSApiError(f"{key} missing")
+    return rows
 
 
 def _cookie_lifetimes(*responses: aiohttp.ClientResponse) -> dict[str, str]:
@@ -247,25 +275,29 @@ class APSUsageData:
         """Sum daily estimates from the confirmed boundary, inclusive."""
         if not self.cycle_start or not self.days or self.cycle_start < min(self.days):
             return None
-        return self._sum_since(self.cycle_start)
+        return self._sum(self.cycle_start, self.today)
 
-    def _sum_since(self, start: date) -> float | None:
-        """Sum reported kWh over a daily window through today's update."""
+    def _sum(self, start: date, end: date) -> float | None:
+        """Sum reported kWh over a daily window, including both dates."""
         readings = [
             value
             for day, row in self.days.items()
-            if start <= day <= self.today and (value := self.total(row)) is not None
+            if start <= day <= end and (value := self.total(row)) is not None
         ]
         return round(sum(readings), 2) if readings else None
 
     @property
     def latest_date(self) -> str | None:
-        """Most recent day with reported usage, including zero."""
+        """Most recent complete day with reported usage, including zero.
+
+        Never today: its row holds only the hours posted so far, although APS does
+        not mark them as incomplete.
+        """
         return max(
             (
                 day.isoformat()
                 for day, row in self.days.items()
-                if day <= self.today and self.total(row) is not None
+                if day < self.today and self.total(row) is not None
             ),
             default=None,
         )
@@ -298,9 +330,12 @@ class APSUsageData:
         }
 
     def period_kwh(self, days: int) -> float | None:
-        """Total kWh over the last N days."""
-        start = self.today - timedelta(days=days - 1)
-        return self._sum_since(start)
+        """Total kWh over the N days through the last complete one.
+
+        Counting back from today would drop a day until APS posts yesterday.
+        """
+        end = parse_date(self.latest_date)
+        return self._sum(end - timedelta(days=days - 1), end) if end else None
 
 
 class APSUsageAPI:
@@ -330,6 +365,7 @@ class APSUsageAPI:
         self._sp_id: str | None = None
         self._premise_id: str | None = None
         self._premise_address: str | None = None
+        self._premises: list[dict[str, Any]] = []
 
     # ------------------------------------------------------------------
     # Authentication
@@ -478,6 +514,7 @@ class APSUsageAPI:
 
     def _select_service(self, premise_list: list[dict[str, Any]]) -> None:
         """Choose the active service agreement, which has no end date."""
+        self._premises = premise_list
         self._sa_id = None
         self._sp_id = None
         self._premise_id = None
@@ -610,6 +647,33 @@ class APSUsageAPI:
         """Fetch one day's hourly readings."""
         return await self._get_usage(HOURLY_USAGE_URL, date=day.isoformat())
 
+    async def get_hourly_range(self, start: date, end: date) -> list[Any]:
+        """Fetch total usage for each hour, at most 365 days in one request."""
+        if not self._sp_id:
+            raise APSApiError("no service point")
+        status, data = await self._read(
+            HOURLY_RANGE_URL,
+            body={
+                "getSimpleUsageDataRequest": {
+                    "getSimpleUsageDataReq": {
+                        "accountId": self._account_id or "",
+                        "deviceId": self._sp_id,
+                        "startDate": start.isoformat(),
+                        "endDate": end.isoformat(),
+                        "sASPList": {"premiseDetailsList": self._premises},
+                        "cssUser": CSS_USER,
+                    }
+                }
+            },
+            timeout=HOURLY_RANGE_TIMEOUT_SECONDS,
+        )
+        return _rows(
+            _unwrap(
+                status, data, "getHourlyUsageDataResponse", "getHourlyUsageDataRes"
+            ),
+            "hourlyUsageDetail",
+        )
+
     async def _get_usage(self, url: str, **dates: str) -> dict[str, Any]:
         """Query a usage endpoint for the active service."""
         await self._ensure_authenticated()
@@ -633,11 +697,10 @@ class APSUsageAPI:
         _LOGGER.debug("APS: Fetching %s %s", url.rpartition("/")[2], dates)
         return await self._get(url, params)
 
-    async def _get(self, url: str, params: dict[str, str]) -> dict[str, Any]:
-        """Query mobi.aps.com, signing in again once if APS refuses the token."""
-        url = f"{url}?{urllib.parse.urlencode(params)}"
-        token = self._b2c_access_token
-        headers = {
+    @staticmethod
+    def _headers(token: str | None) -> dict[str, str]:
+        """Return the headers for mobi.aps.com."""
+        return {
             "Accept": "application/json, text/plain, */*",
             "Authorization": f"Bearer {token}",
             "Ocp-Apim-Subscription-Key": OCP_APIM_KEY,
@@ -645,6 +708,54 @@ class APSUsageAPI:
             "Referer": f"{SITECORE_BASE}/en/Residential/Account/Overview/Dashboard",
             "User-Agent": _USER_AGENT,
         }
+
+    async def _read(
+        self,
+        url: str,
+        params: dict[str, str] | None = None,
+        body: dict[str, Any] | None = None,
+        timeout: float = OPTIONAL_TIMEOUT_SECONDS,
+    ) -> tuple[int, Any]:
+        """Query mobi.aps.com for data that usage and billing do not depend on.
+
+        Returns the status and the parsed body. It only uses a token that is still
+        valid. It never refreshes one or signs in, so its failures cannot do so either.
+        """
+        if not self._token_expiry or datetime.now(UTC) >= self._token_expiry:
+            raise APSApiError("no valid token for an optional request")
+        name = url.rpartition("/")[2]
+        if params:
+            url = f"{url}?{urllib.parse.urlencode(params)}"
+        try:
+            async with self._session.request(
+                "GET" if body is None else "POST",
+                url,
+                json=body,
+                headers=self._headers(self._b2c_access_token),
+                timeout=aiohttp.ClientTimeout(total=timeout),
+                allow_redirects=False,
+            ) as resp:
+                status = resp.status
+                raw = await resp.text()
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise APSApiError(f"{name} failed ({type(err).__name__})") from None
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = None
+        _LOGGER.debug(
+            "APS: %s HTTP %s fields=%s",
+            name,
+            status,
+            sorted(data) if isinstance(data, dict) else type(data).__name__,
+        )
+        return status, data
+
+    async def _get(self, url: str, params: dict[str, str]) -> dict[str, Any]:
+        """Query mobi.aps.com, signing in again once if APS refuses the token."""
+        url = f"{url}?{urllib.parse.urlencode(params)}"
+        token = self._b2c_access_token
+        headers = self._headers(token)
 
         try:
             async with self._session.get(url, headers=headers) as resp:
