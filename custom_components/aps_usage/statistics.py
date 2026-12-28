@@ -10,7 +10,6 @@ github.com/damianharouff/aps-csv-ha (both MIT).
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 import re
 from datetime import date, datetime, timedelta
@@ -31,7 +30,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import EnergyConverter
 
-from .api import APSUsageAPI, APSUsageData
+from .api import APSUsageAPI, APSUsageData, account_key
 from .billing import ARIZONA, number
 from .const import (
     DOMAIN,
@@ -123,8 +122,7 @@ class APSStatistics:
     @staticmethod
     def statistic_id(account_id: str, key: str) -> str:
         """Stable per account, without exposing the account number."""
-        digest = hashlib.sha256(str(account_id).encode()).hexdigest()[:8]
-        return f"{DOMAIN}:{digest}_{key}"
+        return f"{DOMAIN}:{account_key(account_id)}_{key}"
 
     async def async_update(self, usage: APSUsageData) -> None:
         """Import new and revised days. Never lets a failure reach the sensors."""

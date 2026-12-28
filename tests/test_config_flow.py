@@ -238,3 +238,24 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
             ) as add:
                 await stats._write("account", {date(2027, 2, 1): {}})
             self.assertEqual(add.call_args_list[0].args[1]["name"], expected)
+
+    async def test_adding_an_account_again_restores_its_entities(self):
+        self.account = "1234567890"
+        await self.submit()
+        registry = er.async_get(self.hass)
+        renamed = "sensor.my_usage"
+        registry.async_update_entity(
+            "sensor.aps_usage_yesterday_usage", new_entity_id=renamed
+        )
+        [entry] = self.entries()
+        before = {e.entity_id: e.unique_id for e in registry.entities.values()}
+        self.assertIn(renamed, before)
+        self.assertNotIn("1234567890", "".join(before.values()))
+
+        await self.hass.config_entries.async_remove(entry.entry_id)
+        await self.hass.async_block_till_done()
+        self.assertEqual(len(registry.entities), 0)
+        await self.submit()
+        self.assertNotEqual(self.entries()[0].entry_id, entry.entry_id)
+        after = {e.entity_id: e.unique_id for e in registry.entities.values()}
+        self.assertEqual(after, before)

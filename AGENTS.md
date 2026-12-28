@@ -46,7 +46,9 @@ Change them together, then run `uv lock --project tests/minimum`.
 
 - Add a test for each behavior change. Tests use made-up data and never contact APS.
 - Every entity extends `APSEntity`, so it belongs to the one APS Usage device. Unique IDs
-  are `{entry_id}_{key}`; changing a key orphans the user's entity and its history.
+  are `{account_key}_{key}`, where `account_key` is a hash of the APS account ID, so adding
+  an account again restores its entities. Changing a key orphans the user's entity and
+  its history.
 - Entity names are plain words without an "APS" prefix, because the device name supplies
   it. On/off entities get translated states that say what they mean.
 - Show unknown rather than a guess. A blank reading is not zero, and another day's reading

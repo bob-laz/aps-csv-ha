@@ -177,6 +177,8 @@ Each APS account can be added once.
 
 To use several APS logins, add the integration once for each. Every login gets its own device, entities and hourly history. The first is called **APS Usage**, and later ones include the username, such as **APS Usage jsmith**. You can rename the devices in Home Assistant.
 
+If you delete an account and add it again within 30 days, Home Assistant restores the same entities with your names and settings.
+
 > **Multiple service addresses:** If you have more than one APS service address under a single account, the integration automatically selects the **currently active** service (the one with no end date). All sensors reflect that address. The `premise_address` attribute on each sensor shows which address is being used.
 
 ---
