@@ -173,7 +173,7 @@ Both versions use the same `aps_usage` domain, so only one can be installed.
 
 The integration will authenticate, auto-detect your active service agreement, and create all sensors. No account ID or meter number is needed — these are discovered automatically from your account.
 
-Each APS account can be added once. An account you added before version 0.4.0 is recognized only by its username.
+Each APS account can be added once.
 
 > **Multiple service addresses:** If you have more than one APS service address under a single account, the integration automatically selects the **currently active** service (the one with no end date). All sensors reflect that address. The `premise_address` attribute on each sensor shows which address is being used.
 
@@ -206,8 +206,7 @@ Use the current billing cycle kWh sensor for a resetting total. A change to
 the initial cycle selection can show up as a reset in long-term statistics.
 Yesterday, rolling totals, balances and individual payments are snapshots.
 They have no measurement state class because Home Assistant rejects that class
-for energy and monetary sensors. For an existing install, review statistics before using
-corrected cycle totals in long-term energy reports.
+for energy and monetary sensors.
 
 ---
 

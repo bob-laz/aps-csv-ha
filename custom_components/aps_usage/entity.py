@@ -9,7 +9,7 @@ from .const import DOMAIN
 
 
 class APSEntity(CoordinatorEntity[APSDataCoordinator]):
-    """Use the existing entry-scoped IDs without publishing a meter serial."""
+    """One device per config entry, without publishing a meter serial."""
 
     _attr_has_entity_name = True
 

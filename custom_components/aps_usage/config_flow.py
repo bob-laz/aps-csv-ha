@@ -63,8 +63,6 @@ class APSUsageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             username = user_input[CONF_USERNAME]
-            # Also finds entries from before 0.4.0, which have no unique ID.
-            self._async_abort_entries_match({CONF_USERNAME: username})
             account_id, error = await self._sign_in(username, user_input[CONF_PASSWORD])
             if not error:
                 await self.async_set_unique_id(account_id)
@@ -96,10 +94,8 @@ class APSUsageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             password = user_input[CONF_PASSWORD]
             account_id, error = await self._sign_in(username, password)
             if not error:
-                # Entries from before 0.4.0 have no unique ID to compare.
-                if entry.unique_id:
-                    await self.async_set_unique_id(account_id)
-                    self._abort_if_unique_id_mismatch(reason="wrong_account")
+                await self.async_set_unique_id(account_id)
+                self._abort_if_unique_id_mismatch(reason="wrong_account")
                 return self.async_update_reload_and_abort(
                     entry, data_updates={CONF_PASSWORD: password}
                 )

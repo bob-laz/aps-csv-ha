@@ -4,7 +4,6 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from types import MappingProxyType
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
@@ -142,35 +141,15 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_same_account_is_added_once(self):
         await self.submit()
-        signed_in = self.sign_in.await_count
-        for changes, attempts in (({}, 0), ({"username": "second login"}, 1)):
+        for changes in ({}, {"username": "second login"}):
             with self.subTest(changes=changes):
                 result = await self.submit(**changes)
                 self.assertEqual(result["type"], "abort")
                 self.assertEqual(result["reason"], "already_configured")
-                self.assertEqual(self.sign_in.await_count, signed_in + attempts)
         self.assertEqual(len(self.entries()), 1)
         self.account = "account-2"
         result = await self.submit(username="other")
         self.assertEqual(result["type"], "create_entry")
-
-    async def test_entry_without_unique_id_is_not_duplicated(self):
-        await self.hass.config_entries.async_add(
-            config_entries.ConfigEntry(
-                version=1,
-                minor_version=1,
-                domain=DOMAIN,
-                title="example",
-                data=LOGIN,
-                source="user",
-                options={},
-                unique_id=None,
-                discovery_keys=MappingProxyType({}),
-                subentries_data=[],
-            )
-        )
-        result = await self.submit()
-        self.assertEqual(result["reason"], "already_configured")
 
     async def test_rejected_password_stops_polling_and_asks(self):
         await self.submit()
