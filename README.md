@@ -430,7 +430,7 @@ and again about six hours after a failure. If charges so far, an outage or one o
 daily requests fails, only its own sensors are affected. Usage and billing still update.
 
 After a restart, usage and billing appear first. The past bills, comparisons, charges so
-far and outage sensors show unknown until APS has answered, usually a few seconds later.
+far and outage sensors show unknown until APS has answered, about 10 seconds later.
 
 ---
 
@@ -463,9 +463,9 @@ If you used these statistics in the Energy dashboard, remove them there as well.
 
 ## Troubleshooting
 
-### "Invalid Auth" error during setup
+### "Invalid username or password" during setup
 - Verify your credentials work at [aps.com](https://www.aps.com/en/Authorization/Login).
-- Ensure you're using your **APS.com username** (not your email address or account number).
+- Enter the username you use to sign in there, not your account number.
 
 ### "Could not sign in to APS right now" during setup
 APS could not be reached or is limiting sign-ins. Wait 5–10 minutes and try again.
@@ -474,14 +474,15 @@ APS could not be reached or is limiting sign-ins. Wait 5–10 minutes and try ag
 When APS rejects the saved password, the integration stops updating, so that repeated attempts cannot lock your account. Home Assistant then asks you to sign in again: open **Settings → Devices & Services → APS Usage** and enter the new password. Your entities and history are kept.
 
 ### Integration in "Setup Retry" / sensors unavailable
-Check **Settings → System → Logs** and filter for `aps_usage`. Common causes:
+Home Assistant retries by itself: during setup after a short wait, later at the next hourly update. The error is shown on the integration's page and in **Settings → System → Logs** (search for `aps_usage`):
 
 | Error | Cause | Fix |
 |-------|-------|-----|
-| `APS authentication error` | APS is limiting sign-ins or changed its response | Nothing to do; it retries at the next hourly update |
-| `APS connection error` | HA can't reach aps.com | Check HA network / DNS |
-| `No active service agreement` | All SAs have end dates | Open a GitHub issue with your account type |
-| `Login request blocked` | Imperva WAF challenge | Retry in 15 minutes (auto-recovers) |
+| `Login blocked/failed` | APS did not give a usable answer to the sign-in. Often it is limiting sign-ins, but it can also have problems or have changed its login | Wait; reloading again and again can make it worse. If it lasts more than a day, [open an issue](https://github.com/bob-laz/ha-aps-usage/issues) with your [diagnostics file](#download-diagnostics) |
+| `No active service agreement found` or `no service agreement` | The account has no service agreement the integration can use | Open an issue with your diagnostics file |
+| Other `APS authentication error` | The sign-in failed or APS changed its response | If it lasts more than a day, open an issue with your diagnostics file |
+| `APS connection error` | Home Assistant can't reach APS | Check its network and DNS |
+| `APS unexpected error` | The text after it says more. `Failed to reach the APS API` or `TimeoutError` means a network problem or a slow answer from APS. Anything else can be a problem at APS, a changed response or a bug in the integration | For a network problem, check Home Assistant's network and DNS. If it lasts more than a day, open an issue with your diagnostics file |
 
 ### Download diagnostics
 Open **Settings → Devices & Services → APS Usage**, then **⋮** next to your account, and
@@ -497,14 +498,14 @@ address, usage and amounts. Home Assistant adds its version, your time zone and 
 your custom integrations.
 
 ### Enable debug logging
-Add to `configuration.yaml` and restart:
-```yaml
-logger:
-  default: warning
-  logs:
-    custom_components.aps_usage: debug
-```
-Then check **Settings → System → Logs** and filter for `aps_usage`.
+1. Open **Settings → Devices & Services → APS Usage**, then **⋮** at the top, and choose
+   **Enable debug logging**.
+2. Reload your account from the **⋮** menu next to it, or wait for the next hourly update.
+3. Choose **Disable debug logging** in the same place. Your browser downloads the log.
+
+To log from the start of Home Assistant, set `custom_components.aps_usage: debug` under
+[`logger`](https://www.home-assistant.io/integrations/logger/) in `configuration.yaml`
+instead. Remove account numbers from a log before you share it.
 
 ---
 
