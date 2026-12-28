@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import base64
+import json
 import logging
 import urllib.parse
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import aiohttp
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
+
+from .billing import ARIZONA, billing_details, flag, number, parse_date
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,6 +59,25 @@ def _encrypt_password(password: str) -> str:
     return base64.b64encode(encrypted).decode("utf-8")
 
 
+def _token_lifetime(token: str) -> int | None:
+    """Return the seconds between a JWT's issue and expiry times."""
+    try:
+        body = token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        return int(claims["exp"] - claims.get("iat", claims.get("nbf")))
+    except (IndexError, KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def _cookie_lifetimes(*responses: aiohttp.ClientResponse) -> dict[str, str]:
+    """Return cookie names and expiry settings, never their values."""
+    return {
+        name: cookie["max-age"] or cookie["expires"] or "session"
+        for resp in responses
+        for name, cookie in resp.cookies.items()
+    }
+
+
 class APSAuthError(Exception):
     """Raised when APS authentication fails."""
 
@@ -76,9 +98,18 @@ class APSUsageData:
         sp_id: str,
         premise_id: str,
         premise_address: str,
+        today: date | None = None,
     ) -> None:
-        self.series = series
-        self.bill_cycle_dates = bill_cycle_dates
+        self.today = today or datetime.now(ARIZONA).date()
+        self.days = {
+            day: row
+            for row in series
+            if isinstance(row, dict)
+            and (day := parse_date(row.get("date"))) is not None
+        }
+        self.series = [self.days[day] for day in sorted(self.days)]
+        self.cycle_start: date | None = None
+        self.bill_cycle_dates = bill_cycle_dates or []
         self.account_id = account_id
         self.sa_id = sa_id
         self.sp_id = sp_id
@@ -86,105 +117,87 @@ class APSUsageData:
         self.premise_address = premise_address
 
     @property
+    def yesterday(self) -> dict:
+        """Never borrow a different day's reading if APS omits a period."""
+        return self.days.get(self.today - timedelta(days=1), {})
+
+    @staticmethod
+    def total(row: dict) -> float | None:
+        value = number(row.get("totalUsage"))
+        return value if value is not None else number(row.get("totalDailyUsage"))
+
+    @property
     def yesterday_kwh(self) -> float | None:
-        """Return yesterday's total kWh usage."""
-        # series is ordered oldest→newest; skip last entry (today, often empty)
-        for item in reversed(self.series[:-1]):
-            val = item.get("totalUsage") or item.get("totalDailyUsage")
-            if val:
-                try:
-                    return float(val)
-                except (ValueError, TypeError):
-                    pass
-        return None
+        return self.total(self.yesterday)
 
     @property
     def today_kwh(self) -> float | None:
-        """Return today's kWh usage (may be partial/estimated)."""
-        if not self.series:
-            return None
-        val = self.series[-1].get("totalUsage") or self.series[-1].get(
-            "totalDailyUsage"
-        )
-        try:
-            return float(val) if val else None
-        except (ValueError, TypeError):
-            return None
-
-    @property
-    def current_cycle_kwh(self) -> float:
-        """Total kWh since the most recent billing cycle start date."""
-        if not self.bill_cycle_dates:
-            # Fall back: sum all available series
-            return self.period_kwh(len(self.series))
-        cycle_start_str = self.bill_cycle_dates[0].get("billCycleDate", "")
-        try:
-            cycle_start = datetime.strptime(cycle_start_str, "%Y-%m-%d")
-        except ValueError:
-            return self.period_kwh(len(self.series))
-        total = 0.0
-        for item in self.series:
-            try:
-                item_date = datetime.strptime(item["date"], "%Y-%m-%d")
-                if item_date >= cycle_start:
-                    val = item.get("totalUsage") or item.get("totalDailyUsage") or 0
-                    total += float(val)
-            except (ValueError, TypeError, KeyError):
-                pass
-        return round(total, 2)
+        return self.total(self.days.get(self.today, {}))
 
     @property
     def current_bill_cycle_start(self) -> str | None:
-        """Start date of the current billing cycle."""
-        if self.bill_cycle_dates:
-            return self.bill_cycle_dates[0].get("billCycleDate")
-        return None
+        """The last confirmed APS meter-read boundary, not a scheduled date."""
+        return self.cycle_start.isoformat() if self.cycle_start else None
 
-    def period_kwh(self, days: int) -> float:
-        """Total kWh over the last N days."""
-        recent = self.series[-days:] if len(self.series) >= days else self.series
-        total = 0.0
-        for item in recent:
-            try:
-                total += float(
-                    item.get("totalUsage") or item.get("totalDailyUsage") or 0
-                )
-            except (ValueError, TypeError):
-                pass
-        return round(total, 2)
+    @property
+    def current_cycle_kwh(self) -> float | None:
+        """Sum daily estimates from the confirmed boundary, inclusive."""
+        if not self.cycle_start or not self.days or self.cycle_start < min(self.days):
+            return None
+        return self._sum_since(self.cycle_start)
+
+    def _sum_since(self, start: date) -> float | None:
+        """Sum reported kWh over a daily window through today's update."""
+        readings = [
+            value
+            for day, row in self.days.items()
+            if start <= day <= self.today and (value := self.total(row)) is not None
+        ]
+        return round(sum(readings), 2) if readings else None
 
     @property
     def latest_date(self) -> str | None:
-        """Date of the most recent data point with actual usage."""
-        for item in reversed(self.series):
-            val = item.get("totalUsage") or item.get("totalDailyUsage")
-            if val:
-                return item.get("date")
-        return None
+        """Most recent day with reported usage, including zero."""
+        return max(
+            (
+                day.isoformat()
+                for day, row in self.days.items()
+                if day <= self.today and self.total(row) is not None
+            ),
+            default=None,
+        )
 
     @property
     def on_peak_kwh_yesterday(self) -> float | None:
-        """Yesterday's on-peak kWh."""
-        for item in reversed(self.series[:-1]):
-            val = item.get("onPeakUsage")
-            if val:
-                try:
-                    return float(val)
-                except (ValueError, TypeError):
-                    pass
-        return None
+        return number(self.yesterday.get("onPeakUsage"))
 
     @property
     def off_peak_kwh_yesterday(self) -> float | None:
-        """Yesterday's off-peak kWh."""
-        for item in reversed(self.series[:-1]):
-            val = item.get("offPeakUsage")
-            if val:
-                try:
-                    return float(val)
-                except (ValueError, TypeError):
-                    pass
-        return None
+        return number(self.yesterday.get("offPeakUsage"))
+
+    def cycle_peak(self) -> dict:
+        """Return the largest reported daily on-peak demand and its own charge."""
+        if not self.cycle_start or not self.days or self.cycle_start < min(self.days):
+            return {}
+        peaks = [
+            (kw, day)
+            for day, row in self.days.items()
+            if self.cycle_start <= day < self.today
+            and (kw := number(row.get("onPeakDemand"))) is not None
+        ]
+        if not peaks:
+            return {}
+        kw, day = max(peaks, key=lambda pair: (pair[0], -pair[1].toordinal()))
+        return {
+            "cycle_peak_demand": kw,
+            "cycle_peak_date": day,
+            "cycle_demand_charge": number(self.days[day].get("onPeakDemandChargeAmt")),
+        }
+
+    def period_kwh(self, days: int) -> float | None:
+        """Total kWh over the last N days."""
+        start = self.today - timedelta(days=days - 1)
+        return self._sum_since(start)
 
 
 class APSUsageAPI:
@@ -222,7 +235,7 @@ class APSUsageAPI:
         3. GET GetAllUserDetails → B2C_AccessToken + account/SASP data
         """
         encrypted_pw = _encrypt_password(self._password)
-        _LOGGER.debug("APS: Authenticating user %s", self._username)
+        _LOGGER.debug("APS: Authenticating user")
 
         # Step 1: Login
         async with self._session.post(
@@ -242,9 +255,14 @@ class APSUsageAPI:
                     f"Login blocked/failed (HTTP {resp.status}). "
                     "APS may be rate-limiting — try again in a few minutes."
                 )
-            import json as _json
-
-            data: dict[str, Any] = _json.loads(raw)
+            data: dict[str, Any] = json.loads(raw)
+            # Names and expiry only: this shows whether APS offers a refresh token.
+            _LOGGER.debug(
+                "APS: Login fields=%s claims=%s cookies=%s",
+                sorted(data),
+                sorted(data["Claims"]) if isinstance(data.get("Claims"), dict) else [],
+                _cookie_lifetimes(resp),
+            )
 
         if not data.get("isLoginSuccess"):
             raise APSAuthError(
@@ -266,7 +284,11 @@ class APSUsageAPI:
             },
             allow_redirects=True,
         ) as resp:
-            _LOGGER.debug("APS: Session established (HTTP %s)", resp.status)
+            _LOGGER.debug(
+                "APS: Session established (HTTP %s) cookies=%s",
+                resp.status,
+                _cookie_lifetimes(*resp.history, resp),
+            )
 
         # Step 3: Get all user details (token + SASP data)
         await self._fetch_user_details()
@@ -290,12 +312,10 @@ class APSUsageAPI:
         if not raw or not raw.strip():
             raise APSAuthError("GetAllUserDetails returned empty response.")
 
-        import json as _json
-
         try:
-            full: dict[str, Any] = _json.loads(raw.lstrip("\ufeff"))
-        except _json.JSONDecodeError as err:
-            raise APSAuthError(f"GetAllUserDetails not JSON: {raw[:200]}") from err
+            full: dict[str, Any] = json.loads(raw.lstrip("\ufeff"))
+        except json.JSONDecodeError as err:
+            raise APSAuthError("APS account response was not JSON") from err
 
         details = full.get("Details", {})
         profile = details.get("profileData", {})
@@ -313,6 +333,12 @@ class APSUsageAPI:
             )
         if token.lower().startswith("bearer "):
             token = token[7:]
+
+        _LOGGER.debug(
+            "APS: Profile fields=%s token lifetime=%s s",
+            sorted(profile),
+            _token_lifetime(token),
+        )
 
         self._b2c_access_token = token
         self._token_expiry = datetime.now() + timedelta(minutes=55)
@@ -343,12 +369,6 @@ class APSUsageAPI:
                     self._sp_id = sasp.get("sPID")
                     self._premise_id = premise.get("premiseID")
                     self._premise_address = sasp.get("premiseAddress", "")
-                    _LOGGER.debug(
-                        "APS: Active SASP — SA=%s SP=%s premise=%s",
-                        self._sa_id,
-                        self._sp_id,
-                        self._premise_id,
-                    )
                     break
             if self._sa_id:
                 break
@@ -364,13 +384,6 @@ class APSUsageAPI:
                     break
                 if self._sa_id:
                     break
-
-        _LOGGER.debug(
-            "APS: Authenticated — account=%s sa=%s sp=%s",
-            self._account_id,
-            self._sa_id,
-            self._sp_id,
-        )
 
     async def _ensure_authenticated(self) -> None:
         """Ensure token is valid, refreshing if needed."""
@@ -409,7 +422,7 @@ class APSUsageAPI:
                 "Cannot fetch usage data without a valid SA/SP."
             )
 
-        end_dt = datetime.now()
+        end_dt = datetime.now(ARIZONA)
         start_dt = end_dt - timedelta(days=days)
 
         params = {
@@ -426,7 +439,7 @@ class APSUsageAPI:
 
         url = f"{DAILY_USAGE_URL}?{urllib.parse.urlencode(params)}"
 
-        _LOGGER.debug("APS: Fetching daily usage SA=%s SP=%s", self._sa_id, self._sp_id)
+        _LOGGER.debug("APS: Fetching daily usage")
 
         headers = {
             "Accept": "application/json, text/plain, */*",
@@ -447,18 +460,16 @@ class APSUsageAPI:
                         retry.raise_for_status()
                         data = await retry.json(content_type=None)
                 elif resp.status != 200:
-                    body = await resp.text()
-                    raise APSApiError(
-                        f"Usage API returned HTTP {resp.status}: {body[:200]}"
-                    )
+                    raise APSApiError(f"Usage API returned HTTP {resp.status}")
                 else:
                     data = await resp.json(content_type=None)
         except aiohttp.ClientError as err:
-            raise APSApiError(f"Connection error fetching usage: {err}") from err
+            raise APSApiError("Failed to retrieve APS usage") from err
 
         return APSUsageData(
-            series=data.get("series", []),
-            bill_cycle_dates=data.get("billCycleDates", []),
+            series=data.get("series") or [],
+            today=end_dt.date(),
+            bill_cycle_dates=data.get("billCycleDates") or [],
             account_id=self._account_id or "",
             sa_id=self._sa_id,
             sp_id=self._sp_id,
@@ -483,25 +494,41 @@ class APSUsageAPI:
                 "User-Agent": _USER_AGENT,
             },
         ) as resp:
+            resp.raise_for_status()
             raw = await resp.text()
 
-        import json as _json
-
         try:
-            full = _json.loads(raw.lstrip("\ufeff"))
-        except _json.JSONDecodeError:
-            return {}
+            full = json.loads(raw.lstrip("\ufeff"))
+        except json.JSONDecodeError as err:
+            raise APSApiError("Invalid APS financial response") from err
 
-        details = full.get("Details", {})
-        profile = details.get("profileData", {})
-        fin = (
+        if not isinstance(full, dict) or not full.get("Details"):
+            raise APSApiError("APS account details missing")
+        details = full["Details"]
+        profile = details.get("profileData") or {}
+        account = (
             details.get("AccountDetails", {})
             .get("getAccountDetailsResponse", {})
             .get("getAccountDetailsRes", {})
-            .get("getAccountFinancialDetails", {})
         )
-
+        if not account:
+            raise APSApiError("APS billing details missing")
+        if (
+            profile.get("AccountID")
+            and self._account_id
+            and str(profile["AccountID"]) != str(self._account_id)
+        ):
+            raise APSApiError("APS account changed while refreshing usage")
+        fin = account.get("getAccountFinancialDetails") or {}
+        billing = billing_details(
+            account.get("getSASPListByAccountID") or {},
+            self._sa_id,
+            self._sp_id,
+            datetime.now(ARIZONA).date(),
+        )
         return {
+            **billing,
+            "last_payment_day": parse_date(fin.get("lastPayDt")),
             "account_id": profile.get("AccountID", ""),
             "outstanding_balance": fin.get(
                 "currentBalance", profile.get("OutstandingBillAmount")
@@ -509,9 +536,9 @@ class APSUsageAPI:
             "due_date": fin.get("dueDt", profile.get("DueDate")),
             "last_payment_amount": fin.get("lastPayAmt"),
             "last_payment_date": fin.get("lastPayDt"),
-            "auto_pay": profile.get("autoPay") == "Y",
-            "budget_billing": profile.get("isEnrolledInBudget") == "Y",
-            "new_charges": fin.get("newCharges"),
+            "auto_pay": flag(profile.get("autoPay")),
+            "budget_billing": flag(profile.get("isEnrolledInBudget")),
+            "new_charges": number(fin.get("newCharges")),
             "premise_address": self._premise_address or "",
             "rate_plan": None,  # filled by coordinator after usage fetch
         }

@@ -13,10 +13,11 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import APSAuthError, APSUsageAPI, APSUsageData
+from .billing import parse_date
 from .const import DAYS_OF_HISTORY, DOMAIN, UPDATE_INTERVAL_SECONDS
 
 _LOGGER = logging.getLogger(__name__)
-PLATFORMS: list[Platform] = [Platform.SENSOR]
+PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -57,9 +58,18 @@ class APSDataCoordinator(DataUpdateCoordinator):
         try:
             usage: APSUsageData = await self.api.get_daily_usage(DAYS_OF_HISTORY)
             financial: dict = await self.api.get_financial_data()
+            usage.cycle_start = financial.get("bill_segment_end_date")
+            financial.update(usage.cycle_peak())
+            financial["latest_usage_date"] = parse_date(usage.latest_date)
             # Attach rate plan from usage data
-            if usage.series:
-                financial["rate_plan"] = usage.series[-1].get("effRateSchedule")
+            financial["rate_plan"] = next(
+                (
+                    row["effRateSchedule"]
+                    for row in reversed(usage.series)
+                    if row.get("effRateSchedule")
+                ),
+                None,
+            )
             return {"usage": usage, "financial": financial}
         except APSAuthError as err:
             raise UpdateFailed(f"APS authentication error: {err}") from err

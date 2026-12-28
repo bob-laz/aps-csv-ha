@@ -2,23 +2,26 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
+    SensorEntityDescription,
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfEnergy
+from homeassistant.const import UnitOfEnergy, UnitOfPower, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import APSDataCoordinator
 from .api import APSUsageData
+from .billing import number, parse_date
 from .const import DOMAIN
+from .entity import APSEntity
 
 
 async def async_setup_entry(
@@ -38,20 +41,13 @@ async def async_setup_entry(
             APSBalanceSensor(coordinator, entry),
             APSDueDateSensor(coordinator, entry),
             APSLastPaymentSensor(coordinator, entry),
+            *(APSDetailSensor(coordinator, entry, desc) for desc in DETAILS),
         ],
-        update_before_add=True,
     )
 
 
-class _APSBase(CoordinatorEntity, SensorEntity):
+class _APSBase(APSEntity, SensorEntity):
     """Base class for APS sensors."""
-
-    def __init__(
-        self, coordinator: APSDataCoordinator, entry: ConfigEntry, key: str
-    ) -> None:
-        super().__init__(coordinator)
-        self._entry = entry
-        self._attr_unique_id = f"{entry.entry_id}_{key}"
 
     @property
     def _usage(self) -> APSUsageData | None:
@@ -85,7 +81,6 @@ class APSYesterdayKwhSensor(_APSBase):
     _attr_name = "APS Yesterday kWh"
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_device_class = SensorDeviceClass.ENERGY
-    _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_icon = "mdi:lightning-bolt"
     _attr_suggested_display_precision = 2
 
@@ -120,6 +115,13 @@ class APSCurrentCycleKwhSensor(_APSBase):
     def extra_state_attributes(self) -> dict[str, Any]:
         attrs = super().extra_state_attributes
         attrs["rate_plan"] = self._financial.get("rate_plan")
+        if usage := self._usage:
+            attrs["bill_cycle_dates"] = [
+                day.isoformat()
+                for row in usage.bill_cycle_dates
+                if isinstance(row, dict)
+                and (day := parse_date(row.get("billCycleDate")))
+            ]
         return attrs
 
 
@@ -129,7 +131,6 @@ class APSThirtyDayKwhSensor(_APSBase):
     _attr_name = "APS 30-Day kWh"
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_device_class = SensorDeviceClass.ENERGY
-    _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_icon = "mdi:calendar-month"
     _attr_suggested_display_precision = 2
 
@@ -148,7 +149,6 @@ class APSOnPeakYesterdaySensor(_APSBase):
     _attr_name = "APS Yesterday On-Peak kWh"
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_device_class = SensorDeviceClass.ENERGY
-    _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_icon = "mdi:lightning-bolt-circle"
     _attr_suggested_display_precision = 2
 
@@ -167,7 +167,6 @@ class APSOffPeakYesterdaySensor(_APSBase):
     _attr_name = "APS Yesterday Off-Peak kWh"
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_device_class = SensorDeviceClass.ENERGY
-    _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_icon = "mdi:lightning-bolt-outline"
     _attr_suggested_display_precision = 2
 
@@ -186,7 +185,6 @@ class APSBalanceSensor(_APSBase):
     _attr_name = "APS Current Balance"
     _attr_native_unit_of_measurement = "USD"
     _attr_device_class = SensorDeviceClass.MONETARY
-    _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_icon = "mdi:currency-usd"
     _attr_suggested_display_precision = 2
 
@@ -228,15 +226,7 @@ class APSDueDateSensor(_APSBase):
     @property
     def native_value(self):  # type: ignore[override]
         """Return due date as a date object."""
-        val = self._financial.get("due_date", "")
-        if not val:
-            return None
-        for fmt in ("%m-%d-%Y", "%Y-%m-%d", "%m/%d/%Y", "%m-%d-%y"):
-            try:
-                return datetime.strptime(val, fmt).date()
-            except ValueError:
-                continue
-        return None
+        return parse_date(self._financial.get("due_date"))
 
 
 class APSLastPaymentSensor(_APSBase):
@@ -245,7 +235,6 @@ class APSLastPaymentSensor(_APSBase):
     _attr_name = "APS Last Payment"
     _attr_native_unit_of_measurement = "USD"
     _attr_device_class = SensorDeviceClass.MONETARY
-    _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_icon = "mdi:check-circle"
     _attr_suggested_display_precision = 2
 
@@ -266,3 +255,158 @@ class APSLastPaymentSensor(_APSBase):
             "last_payment_date": self._financial.get("last_payment_date"),
             "account_id": self._financial.get("account_id", ""),
         }
+
+
+@dataclass(frozen=True, kw_only=True)
+class APSDescription(SensorEntityDescription):
+    """Unless daily_field is set, read a parsed coordinator value."""
+
+    daily_field: str | None = None
+
+
+def money(key: str, title: str, field: str | None = None) -> APSDescription:
+    return APSDescription(
+        key=key,
+        name=f"APS {title}",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="USD",
+        suggested_display_precision=2,
+        daily_field=field,
+        entity_registry_enabled_default=not field or field == "onPeakDemandChargeAmt",
+    )
+
+
+def day(key: str, title: str) -> APSDescription:
+    return APSDescription(
+        key=key, name=f"APS {title}", device_class=SensorDeviceClass.DATE
+    )
+
+
+def daily_kwh(
+    key: str, title: str, field: str, enabled: bool = False
+) -> APSDescription:
+    return APSDescription(
+        key=key,
+        name=f"APS Yesterday {title} kWh",
+        daily_field=field,
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        entity_registry_enabled_default=enabled,
+        suggested_display_precision=2,
+    )
+
+
+def temperature(key: str, title: str, field: str | None = None) -> APSDescription:
+    return APSDescription(
+        key=key,
+        name=f"APS {title}",
+        daily_field=field,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.FAHRENHEIT,
+    )
+
+
+DETAILS = (
+    day("bill_segment_end_date", "Bill segment end date"),
+    day("bill_date", "Last bill date"),
+    day("service_start", "Service start date"),
+    day("rate_plan_start", "Rate plan effective date"),
+    day("latest_usage_date", "Latest usage date"),
+    day("last_payment_day", "Last payment date"),
+    day("auto_pay_date", "AutoPay withdrawal date"),
+    day("late_payment_charge_date", "Late payment charge date"),
+    day("cycle_peak_date", "Current cycle peak date"),
+    APSDescription(
+        key="billing_days",
+        name="APS Last billing period days",
+        native_unit_of_measurement="d",
+    ),
+    APSDescription(key="read_type", name="APS Last bill read type"),
+    APSDescription(key="rate_plan", name="APS Rate plan"),
+    APSDescription(
+        key="yesterday_demand",
+        name="APS Yesterday on-peak demand",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        daily_field="onPeakDemand",
+    ),
+    APSDescription(
+        key="cycle_peak_demand",
+        name="APS Current cycle peak demand",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+    ),
+    temperature("bill_average_temperature", "Last bill average temperature"),
+    temperature(
+        "yesterday_average_temperature", "Yesterday average temperature", "avgTemp"
+    ),
+    money("new_charges", "New charges"),
+    money("bill_beginning_balance", "Last bill beginning balance"),
+    money("bill_payments", "Last bill payments"),
+    money("bill_adjustments", "Last bill adjustments"),
+    money("bill_corrections", "Last bill corrections"),
+    money("bill_charges", "Last bill current charges"),
+    money("bill_ending_balance", "Last bill ending balance"),
+    money("auto_pay_amount", "AutoPay amount"),
+    money("cycle_demand_charge", "Current cycle peak demand charge"),
+    money(
+        "yesterday_demand_charge", "Yesterday demand charge", "onPeakDemandChargeAmt"
+    ),
+    money("yesterday_energy_charge", "Yesterday energy charge", "energyChargeAmt"),
+    money(
+        "yesterday_on_peak_charge", "Yesterday on-peak charge", "onPeakEnergyChargeAmt"
+    ),
+    money(
+        "yesterday_off_peak_charge",
+        "Yesterday off-peak charge",
+        "offPeakEnergyChargeAmt",
+    ),
+    money(
+        "yesterday_super_off_peak_charge",
+        "Yesterday super off-peak charge",
+        "superOffPeakEnergyChargeAmt",
+    ),
+    money(
+        "yesterday_estimated_charge",
+        "Yesterday estimated energy charge",
+        "energyChargeAmtEstimated",
+    ),
+    daily_kwh("yesterday_super_off_peak", "super off-peak", "superOffPeakUsage", True),
+    daily_kwh("yesterday_overnight", "overnight", "overnightKWHUsageReading"),
+    daily_kwh("estimated_total", "estimated total", "totalUsageEstimated"),
+    daily_kwh("estimated_on_peak", "estimated on-peak", "onPeakUsageEstimated"),
+    daily_kwh("estimated_off_peak", "estimated off-peak", "offPeakUsageEstimated"),
+    daily_kwh(
+        "estimated_super_off_peak",
+        "estimated super off-peak",
+        "superOffPeakUsageEstimated",
+    ),
+    daily_kwh(
+        "estimated_overnight",
+        "estimated overnight",
+        "overnightKWHUsageReadingEstimated",
+    ),
+)
+
+
+class APSDetailSensor(APSEntity, SensorEntity):
+    """A single billing or daily metric without unrelated account attributes."""
+
+    entity_description: APSDescription
+
+    def __init__(
+        self,
+        coordinator: APSDataCoordinator,
+        entry: ConfigEntry,
+        description: APSDescription,
+    ) -> None:
+        super().__init__(coordinator, entry, description.key)
+        self.entity_description = description
+
+    @property
+    def native_value(self) -> str | date | float | None:
+        data = self.coordinator.data
+        description = self.entity_description
+        if description.daily_field:
+            return number(data["usage"].yesterday.get(description.daily_field))
+        return data["financial"].get(description.key)
