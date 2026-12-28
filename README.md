@@ -88,7 +88,7 @@ are estimates and should not be summed across days.
 
 ## Requirements
 
-- Home Assistant **2023.1** or newer
+- Home Assistant **2026.2** or newer
 - An active **APS.com account** (aps.com login credentials)
 - Nothing extra to install: the `cryptography` package it uses ships with Home Assistant
 
@@ -128,13 +128,7 @@ An existing HACS install moves to the Marketplace by itself when you upgrade to 
    ```
    config/
    └── custom_components/
-       └── aps_usage/
-           ├── __init__.py
-           ├── api.py
-           ├── config_flow.py
-           ├── const.py
-           ├── manifest.json
-           └── sensor.py
+       └── aps_usage/   (all files)
    ```
 3. **Restart Home Assistant.**
 4. Follow [Configuration](#configuration) below.
