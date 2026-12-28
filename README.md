@@ -175,7 +175,7 @@ The integration will authenticate, auto-detect your active service agreement, an
 
 Each APS account can be added once.
 
-To use several APS logins, add the integration once for each. Every login gets its own device, entities and hourly history. The first is called **APS Usage**, and later ones include the username, such as **APS Usage jsmith**. You can rename the devices in Home Assistant.
+To use several APS logins, add the integration once for each. Every login gets its own device, entities and hourly history. Each device is called **APS Usage**, so give it another name, such as "APS Cabin", when Home Assistant asks after setup. You can also rename it later.
 
 If you delete an account and add it again within 30 days, Home Assistant restores the same entities with your names and settings.
 
@@ -188,7 +188,7 @@ If you delete an account and add it again within 30 days, Home Assistant restore
 The integration also imports APS's hourly readings into Home Assistant's
 long-term statistics, stored under the hour the energy was used. They are
 statistics, not entities: find them by name in a statistics graph card or in the
-Energy dashboard's statistic picker.
+Energy dashboard's statistic picker. Your APS username follows each name in brackets.
 
 - APS hourly usage
 - APS hourly on-peak usage

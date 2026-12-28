@@ -1,8 +1,6 @@
 """Constants for the APS Usage integration."""
 
 DOMAIN = "aps_usage"
-# Tells a second and later account apart in names. The first account has none.
-CONF_LABEL = "label"
 
 # Update interval: every hour (APS data refreshes daily, not real-time)
 UPDATE_INTERVAL_SECONDS = 3600

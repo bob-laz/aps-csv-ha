@@ -7,7 +7,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 from .api import APSUsageAPI
-from .const import CONF_LABEL, DOMAIN
+from .const import DOMAIN
 from .coordinator import APSConfigEntry, APSDataCoordinator
 from .statistics import APSStatistics
 
@@ -26,7 +26,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: APSConfigEntry) -> bool:
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    statistics = APSStatistics(hass, api, entry.data.get(CONF_LABEL))
+    statistics = APSStatistics(hass, api, entry.data[CONF_USERNAME])
 
     @callback
     def import_statistics() -> None:

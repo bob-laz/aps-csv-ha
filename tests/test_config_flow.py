@@ -13,7 +13,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.recorder import async_initialize_recorder
-from homeassistant.util import slugify
 
 from custom_components.aps_usage.api import (
     APSAuthError,
@@ -208,45 +207,41 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entry.data, LOGIN)
         self.assertEqual(entry.unique_id, "account-1")
 
-    async def test_second_account_gets_its_own_names(self):
-        accounts = (
-            ("example", "APS Usage", None),
-            ("other@one.example", "APS Usage other", "other"),
-            ("other@two.example", "APS Usage other@two.example", "other@two.example"),
-        )
+    async def test_accounts_have_their_own_devices_and_statistics(self):
+        usernames = ["example", "other@example.com"]
         with patch(
             f"custom_components.{DOMAIN}.APSStatistics", wraps=APSStatistics
         ) as statistics:
-            for number, (username, _, _) in enumerate(accounts):
-                self.account = f"account-{number}"
+            for username in usernames:
+                self.account = f"account of {username}"
                 await self.submit(username=username)
         self.assertEqual(
-            [call.args[2] for call in statistics.call_args_list],
-            [label for _, _, label in accounts],
+            [call.args[2] for call in statistics.call_args_list], usernames
         )
-        devices = dr.async_get(self.hass)
-        entities = er.async_get(self.hass)
-        for entry, (_, name, _) in zip(self.entries(), accounts, strict=True):
+        found = set()
+        for entry in self.entries():
             self.assertIs(entry.state, ConfigEntryState.LOADED)
-            [device] = dr.async_entries_for_config_entry(devices, entry.entry_id)
-            self.assertEqual(device.name, name)
-            for entity in er.async_entries_for_config_entry(entities, entry.entry_id):
-                self.assertEqual(entity.device_id, device.id)
-                expected = slugify(f"{name} {entity.original_name}")
-                self.assertEqual(entity.entity_id, f"{entity.domain}.{expected}")
+            [device] = dr.async_entries_for_config_entry(
+                dr.async_get(self.hass), entry.entry_id
+            )
+            self.assertEqual(device.name, "APS Usage")
+            entities = er.async_entries_for_config_entry(
+                er.async_get(self.hass), entry.entry_id
+            )
+            self.assertEqual({e.device_id for e in entities}, {device.id})
+            found.add(device.id)
+        self.assertEqual(len(found), 2)
 
-    async def test_second_account_gets_its_own_statistic_names(self):
-        for label, expected in (
-            (None, "APS hourly usage"),
-            ("other", "APS hourly usage (other)"),
-        ):
-            stats = APSStatistics(self.hass, MagicMock(), label)
-            stats._sum_before = AsyncMock(return_value=(0.0, True))
-            with patch(
-                f"custom_components.{DOMAIN}.statistics.async_add_external_statistics"
-            ) as add:
-                await stats._write("account", {date(2027, 2, 1): {}})
-            self.assertEqual(add.call_args_list[0].args[1]["name"], expected)
+    async def test_statistic_names_include_the_username(self):
+        stats = APSStatistics(self.hass, MagicMock(), "example")
+        stats._sum_before = AsyncMock(return_value=(0.0, True))
+        with patch(
+            f"custom_components.{DOMAIN}.statistics.async_add_external_statistics"
+        ) as add:
+            await stats._write("account", {date(2027, 2, 1): {}})
+        names = [call.args[1]["name"] for call in add.call_args_list]
+        self.assertEqual(names[0], "APS hourly usage (example)")
+        self.assertTrue(all(name.endswith(" (example)") for name in names))
 
     async def test_adding_an_account_again_restores_its_entities(self):
         self.account = "1234567890"

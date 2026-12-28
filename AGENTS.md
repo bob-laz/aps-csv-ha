@@ -49,6 +49,8 @@ Change them together, then run `uv lock --project tests/minimum`.
   are `{account_key}_{key}`, where `account_key` is a hash of the APS account ID, so adding
   an account again restores its entities. Changing a key orphans the user's entity and
   its history.
+- Every device is called APS Usage; users with several accounts rename it. Statistic names
+  include the username, because they cannot be renamed.
 - Entity names are plain words without an "APS" prefix, because the device name supplies
   it. On/off entities get translated states that say what they mean.
 - Show unknown rather than a guess. A blank reading is not zero, and another day's reading
@@ -108,7 +110,7 @@ Focus on problems a user would notice. Ruff already covers style. Flag:
 
 - Credentials, tokens or account details reaching logs, exceptions, entity attributes,
   statistic names, tests or docs. The existing `account_id` and `premise_address`
-  attributes are known, and so is the username in the names of a second or later account.
+  attributes are known, and so is the username in the statistic names.
 - Sign-in, tokens or passwords sent anywhere except APS's own services over HTTPS.
 - Changes that could cause repeated sign-ins or many more requests to APS.
 - Missing or malformed APS fields that raise an error or turn into a wrong zero.

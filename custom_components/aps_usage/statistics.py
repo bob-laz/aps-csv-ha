@@ -106,12 +106,10 @@ def hourly_usage(response: dict, labels_end: bool | None = None) -> tuple[Hours,
 class APSStatistics:
     """Keeps the hourly statistics of one APS account up to date."""
 
-    def __init__(
-        self, hass: HomeAssistant, api: APSUsageAPI, label: str | None = None
-    ) -> None:
-        self._suffix = f" ({label})" if label else ""
+    def __init__(self, hass: HomeAssistant, api: APSUsageAPI, username: str) -> None:
         self.hass = hass
         self.api = api
+        self._username = username
         self._lock = asyncio.Lock()
         self._labels_end: bool | None = None
         self._failed = False
@@ -219,7 +217,8 @@ class APSStatistics:
             metadata = StatisticMetaData(
                 mean_type=StatisticMeanType.NONE,
                 has_sum=True,
-                name=name + self._suffix,
+                # Unlike a device, a statistic cannot be renamed to tell accounts apart.
+                name=f"{name} ({self._username})",
                 source=DOMAIN,
                 statistic_id=statistic_id,
                 unit_class=EnergyConverter.UNIT_CLASS,
