@@ -198,7 +198,7 @@ Both versions use the same `aps_usage` domain, so only one can be installed.
 
 > **Tip:** If you have SSH or terminal access to your HA host, you can install from there:
 > ```bash
-> VERSION=0.6.0  # the latest release
+> VERSION=0.7.0  # the latest release
 > mkdir -p /config/custom_components/aps_usage
 > curl -sL https://github.com/bob-laz/ha-aps-usage/archive/refs/tags/v$VERSION.tar.gz \
 >   | tar xz -C /config/custom_components/aps_usage --strip-components=3 \
