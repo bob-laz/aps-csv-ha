@@ -240,16 +240,6 @@ The integration polls APS **once per hour**. APS updates usage data daily (not r
 
 ## Troubleshooting
 
-### APS sign-in fails or returns a web page
-
-If APS returns a sign-in page or a block page, even HTTP 200 can be a failed
-login. On Home Assistant versions supporting `UpdateFailed.retry_after`, this
-integration requests a minimum one-hour delay after an APS authentication
-failure. A manual reload or Core restart can start a new sign-in sooner.
-If web sign-in also fails, disable just the APS entry and leave any working
-app session signed in. Confirm web access before enabling the entry again.
-
-
 ### "Invalid Auth" error during setup
 - Verify your credentials work at [aps.com](https://www.aps.com/en/Authorization/Login).
 - APS rate-limits login attempts. Wait 5–10 minutes and try again.
@@ -260,7 +250,7 @@ Check **Settings → System → Logs** and filter for `aps_usage`. Common causes
 
 | Error | Cause | Fix |
 |-------|-------|-----|
-| `Authentication failed` | Wrong password / rate limited | Pause retries and verify web access before re-enabling |
+| `Authentication failed` | Wrong password / rate limited | Re-check credentials; wait 10 min |
 | `Connection error` | HA can't reach aps.com | Check HA network / DNS |
 | `No active service agreement` | All SAs have end dates | Open a GitHub issue with your account type |
 | `Login request blocked` | Imperva WAF challenge | Retry in 15 minutes (auto-recovers) |

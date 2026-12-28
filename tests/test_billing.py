@@ -9,12 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from homeassistant.components.sensor.const import DEVICE_CLASS_STATE_CLASSES
 
 from custom_components.aps_usage import APSDataCoordinator, binary_sensor, sensor
-from custom_components.aps_usage.api import (
-    APSApiError,
-    APSAuthError,
-    APSUsageAPI,
-    APSUsageData,
-)
+from custom_components.aps_usage.api import APSApiError, APSUsageAPI, APSUsageData
 from custom_components.aps_usage.billing import (
     billing_details,
     flag,
@@ -382,21 +377,6 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
                 response.text = AsyncMock(return_value=raw)
                 with self.assertRaises(APSApiError):
                     await api.get_financial_data()
-
-    async def test_blocked_sign_in_uses_retry_delay(self):
-        from homeassistant.helpers.update_coordinator import UpdateFailed
-
-        api = MagicMock()
-        api.get_daily_usage = AsyncMock(
-            side_effect=APSAuthError("upstream returned a block page")
-        )
-        api.get_financial_data = AsyncMock()
-        with self.assertRaises(UpdateFailed) as failure:
-            await APSDataCoordinator._async_update_data(SimpleNamespace(api=api))
-        self.assertGreaterEqual(failure.exception.retry_after, 3600)
-        api.get_daily_usage.assert_awaited_once()
-        api.get_financial_data.assert_not_awaited()
-        self.assertNotIn("upstream returned", str(failure.exception))
 
     async def test_setup_unload_and_reload(self):
         from homeassistant.const import Platform
