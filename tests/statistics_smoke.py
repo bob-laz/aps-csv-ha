@@ -26,6 +26,7 @@ from custom_components.aps_usage.const import STATS_BACKFILL_DAYS
 from custom_components.aps_usage.statistics import APSStatistics
 
 DAY1 = date(2027, 2, 20)
+SERVICE_START = date(2020, 1, 1)
 
 
 def usage(totals, account="1234567890", first=DAY1):
@@ -37,6 +38,11 @@ def usage(totals, account="1234567890", first=DAY1):
     return APSUsageData(series, [], account, "a", "p", "", "", today)
 
 
+def older_kwh(hour):
+    """A different reading for every hour, so that a misplaced one is noticed."""
+    return round(0.5 + hour.timetuple().tm_yday / 100 + hour.hour / 1000, 3)
+
+
 def year_of_hours(start, end, skip=()):
     """Newest first, like APS. Slightly above the daily readings."""
     hours = [
@@ -44,7 +50,7 @@ def year_of_hours(start, end, skip=()):
         for n in range(((end - start).days + 1) * 24)
     ]
     return [
-        {"Dt": hour.isoformat(), "Usg": 1.0012, "Dm": 1.0012}
+        {"Dt": hour.isoformat(), "Usg": older_kwh(hour), "Dm": older_kwh(hour)}
         for hour in reversed(hours)
         if hour.date() not in skip
     ]
@@ -65,17 +71,25 @@ async def check_history(hass, stored):
     start = today - timedelta(days=365)
     before = (DAY1 - start).days * 24  # hours older than the stored days
     year = [24] * days
+    midnight = datetime.combine(start, datetime.min.time(), ARIZONA)
+    older_total = sum(older_kwh(midnight + timedelta(hours=n)) for n in range(before))
 
     def check(rows, older=before):
         assert len(rows) == older + days * 24, len(rows)
-        assert abs(rows[-1]["sum"] - (older * 1.0012 + days * 24)) < 0.01
+        expected = days * 24
+        for row in rows[: -days * 24]:
+            hour = dt_util.utc_from_timestamp(row["start"]).astimezone(ARIZONA)
+            expected += older_kwh(hour)
+            assert row["state"] == older_kwh(hour), hour
+            assert abs(row["change"] - row["state"]) < 0.002, hour
+        assert abs(rows[-1]["sum"] - expected) < 0.01
         assert all(row["change"] > 0 for row in rows)
         assert [row["state"] for row in rows[-days * 24 :]] == [1] * days * 24
 
     # Fresh install: 30 daily requests with periods, and one for the rest.
     api = ranged_api(year_of_hours)
     stats = APSStatistics(hass, api, "example")
-    await stats.async_update(usage(year, "fresh"))
+    await stats.async_update(usage(year, "fresh"), SERVICE_START)
     rows = await stored("usage", "fresh")
     check(rows)
     first = dt_util.utc_from_timestamp(rows[0]["start"]).astimezone(ARIZONA)
@@ -86,18 +100,20 @@ async def check_history(hass, stored):
     assert len(await stored("on_peak", "fresh")) == days * 24
 
     # A second run, a restart and the next day never ask or add again.
-    await stats.async_update(usage(year, "fresh"))
+    await stats.async_update(usage(year, "fresh"), SERVICE_START)
     for total in (year, [*year, 24]):
         stats = APSStatistics(hass, api, "example")
-        await stats.async_update(usage(total, "fresh"))
+        await stats.async_update(usage(total, "fresh"), SERVICE_START)
     api.get_hourly_range.assert_awaited_once()
     rows = await stored("usage", "fresh")
     assert len(rows) == before + (days + 1) * 24
-    assert abs(rows[-1]["sum"] - (before * 1.0012 + (days + 1) * 24)) < 0.01
+    assert abs(rows[-1]["sum"] - (older_total + (days + 1) * 24)) < 0.01
 
     # An existing install: a failed request, then a write that fails partway.
     api = ranged_api(APSApiError("down"))
-    await APSStatistics(hass, api, "example").async_update(usage(year, "existing"))
+    await APSStatistics(hass, api, "example").async_update(
+        usage(year, "existing"), SERVICE_START
+    )
     api.get_hourly_range.side_effect = year_of_hours
     existing = await stored("usage", "existing")
     on_peak = await stored("on_peak", "existing")
@@ -115,30 +131,30 @@ async def check_history(hass, stored):
     logging.disable(logging.CRITICAL)
     with patch.object(recorder_statistics, "_insert_statistics", fail_later):
         stats = APSStatistics(hass, api, "example")
-        await stats.async_update(usage(year, "existing"))
+        await stats.async_update(usage(year, "existing"), SERVICE_START)
         assert await stored("usage", "existing") == existing
     logging.disable(logging.NOTSET)
     assert calls == 101
     # The same instance waits a day. Then, or after a restart, it works.
-    await stats.async_update(usage(year, "existing"))
+    await stats.async_update(usage(year, "existing"), SERVICE_START)
     assert api.get_hourly_range.await_count == 2
     stats._history_due = dt_util.utcnow()
-    await stats.async_update(usage(year, "existing"))
+    await stats.async_update(usage(year, "existing"), SERVICE_START)
     check(await stored("usage", "existing"))
     assert await stored("on_peak", "existing") == on_peak
 
     # A later revision of a recent day keeps the older hours.
     api.get_hourly_usage.side_effect = lambda _: t.day_response(kwh=2.0)
-    await stats.async_update(usage([*year[:-1], 48], "existing"))
+    await stats.async_update(usage([*year[:-1], 48], "existing"), SERVICE_START)
     rows = await stored("usage", "existing")
     assert len(rows) == before + days * 24
-    assert abs(rows[-1]["sum"] - (before * 1.0012 + (days + 1) * 24)) < 0.01
+    assert abs(rows[-1]["sum"] - (older_total + (days + 1) * 24)) < 0.01
 
     # Days APS does not have are left out, not stored as zero.
     gap = {DAY1 - timedelta(days=1), start + timedelta(days=50)}
     api = ranged_api(lambda a, b: year_of_hours(a, b, gap))
     stats = APSStatistics(hass, api, "example")
-    await stats.async_update(usage(year, "gap"))
+    await stats.async_update(usage(year, "gap"), SERVICE_START)
     check(await stored("usage", "gap"), before - 48)
 
     # Nothing from before the service began, which may be someone else's usage.
@@ -149,23 +165,30 @@ async def check_history(hass, stored):
     api.get_hourly_range.assert_awaited_once_with(moved_in, DAY1)
     check(await stored("usage", "moved"), 240)
 
+    # The start of service is unknown, so older usage could be someone else's.
+    api = ranged_api(year_of_hours)
+    stats = APSStatistics(hass, api, "example")
+    await stats.async_update(usage(year, "unknown"))
+    api.get_hourly_range.assert_not_awaited()
+    check(await stored("usage", "unknown"), 0)
+
     # APS has nothing older: asked once.
     api = ranged_api(lambda *_: year_of_hours(DAY1, DAY1))
     stats = APSStatistics(hass, api, "example")
-    await stats.async_update(usage(year, "new"))
+    await stats.async_update(usage(year, "new"), SERVICE_START)
     stats._history_due = stats._history_due and dt_util.utcnow()
-    await stats.async_update(usage(year, "new"))
+    await stats.async_update(usage(year, "new"), SERVICE_START)
     api.get_hourly_range.assert_awaited_once()
     check(await stored("usage", "new"), 0)
 
     # Recent hours that did not reach the database stop the import.
     api = ranged_api(APSApiError("down"))
     stats = APSStatistics(hass, api, "example")
-    await stats.async_update(usage(year, "lost"))
+    await stats.async_update(usage(year, "lost"), SERVICE_START)
     stats._newest = (stats._newest[0] + 3600, stats._newest[1] + 1)
     stats._history_due = dt_util.utcnow()
     api.get_hourly_range.side_effect = year_of_hours
-    await stats.async_update(usage(year, "lost"))
+    await stats.async_update(usage(year, "lost"), SERVICE_START)
     api.get_hourly_range.assert_awaited_once()
     check(await stored("usage", "lost"), 0)
 
@@ -221,7 +244,7 @@ async def main():
 
         with patch("custom_components.aps_usage.statistics.asyncio.sleep", AsyncMock()):
             stats = APSStatistics(hass, api, "example")
-            await stats.async_update(usage([24, 24, 24]))
+            await stats.async_update(usage([24, 24, 24]), SERVICE_START)
             rows = await stored("usage")
             assert len(rows) == 72 and rows[-1]["sum"] == 72
             # Midnight in Arizona is 7 AM UTC.
@@ -232,45 +255,45 @@ async def main():
             assert await stored("super_off_peak") == []
             assert requested() == [20, 21, 22]
 
-            await stats.async_update(usage([24, 24, 24]))
+            await stats.async_update(usage([24, 24, 24]), SERVICE_START)
             assert requested() == []  # Nothing changed.
 
             # APS revises day 2, which moves every later sum.
             replies[date(2027, 2, 21)] = t.day_response(kwh=2.0)
-            await stats.async_update(usage([24, 48, 24]))
+            await stats.async_update(usage([24, 48, 24]), SERVICE_START)
             assert requested() == [21, 22]
             assert (await stored("usage"))[-1]["sum"] == 96
 
             # After a restart, recent days are read again without counting twice.
             stats = APSStatistics(hass, api, "example")
-            await stats.async_update(usage([24, 48, 24]))
+            await stats.async_update(usage([24, 48, 24]), SERVICE_START)
             assert requested() == [20, 21, 22]
             assert (await stored("usage"))[-1]["sum"] == 96
 
             # A partial day is stored, then completed.
             replies[date(2027, 2, 23)] = t.day_response(range(10))
-            await stats.async_update(usage([24, 48, 24, 10]))
+            await stats.async_update(usage([24, 48, 24, 10]), SERVICE_START)
             assert (await stored("usage"))[-1]["sum"] == 106
             replies[date(2027, 2, 23)] = t.day_response()
             requested()
-            await stats.async_update(usage([24, 48, 24, 24]))
+            await stats.async_update(usage([24, 48, 24, 24]), SERVICE_START)
             assert requested() == [23]
             assert (await stored("usage"))[-1]["sum"] == 120
 
             # A stored day that comes back empty keeps its readings.
             replies[date(2027, 2, 22)] = {"series": []}
             replies[date(2027, 2, 24)] = t.day_response()
-            await stats.async_update(usage([24, 48, 23, 24, 24]))
+            await stats.async_update(usage([24, 48, 23, 24, 24]), SERVICE_START)
             rows = await stored("usage")
             assert len(rows) == 120 and rows[-1]["sum"] == 144
 
             # A failure keeps the days before it and recovers later.
             replies[date(2027, 2, 22)] = t.day_response()
             replies[date(2027, 2, 25)] = APSApiError("down")
-            await stats.async_update(usage([24, 48, 24, 24, 24, 24]))
+            await stats.async_update(usage([24, 48, 24, 24, 24, 24]), SERVICE_START)
             assert (await stored("usage"))[-1]["sum"] == 144
             replies[date(2027, 2, 25)] = t.day_response()
-            await stats.async_update(usage([24, 48, 24, 24, 24, 24]))
+            await stats.async_update(usage([24, 48, 24, 24, 24, 24]), SERVICE_START)
             rows = await stored("usage")
             assert len(rows) == 144 and rows[-1]["sum"] == 168
             # Asked once by each of the two instances, not at every update.
