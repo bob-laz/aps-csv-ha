@@ -127,6 +127,7 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(api._b2c_access_token, new)
         self.assertEqual(api._refresh_token, "SECRET-new")
         self.assertFalse(api._web_session)
+        self.assertIn("host=login.b2clogin.com", "\n".join(logs.output))
         self.assertNotIn("SECRET", "\n".join(logs.output))
 
     async def test_named_scope_is_the_second_try(self):
@@ -137,10 +138,9 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
         ]
         await api._ensure_authenticated()
         api.authenticate.assert_not_awaited()
-        self.assertEqual(
-            api._session.post.call_args.kwargs["data"]["scope"],
-            "api/read offline_access",
-        )
+        first, second = (c.kwargs["data"] for c in api._session.post.call_args_list)
+        self.assertNotIn("scope", first)
+        self.assertEqual(second["scope"], "api/read offline_access")
         self.assertEqual(api._refresh_token, "SECRET-old")
 
     async def test_every_failure_signs_in(self):

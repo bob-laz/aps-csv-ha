@@ -519,11 +519,13 @@ class APSUsageAPI:
         """Exchange the refresh token for a new access token."""
         claims = _token_claims(self._b2c_access_token or "")
         url = _token_endpoint(claims)
+        # Not private. Shows which login service APS uses, so LOGIN_HOSTS can be exact.
+        host = urllib.parse.urlsplit(str(claims.get("iss") or "")).hostname
         client_id = claims.get("azp") or claims.get("aud")
         if not self._refresh_token or not url or not client_id:
             raise APSAuthError(
                 f"missing refresh details: token={bool(self._refresh_token)} "
-                f"endpoint={bool(url)} client={bool(client_id)}"
+                f"endpoint={bool(url)} client={bool(client_id)} host={host}"
             )
         form = {
             "grant_type": "refresh_token",
@@ -553,8 +555,9 @@ class APSUsageAPI:
                 # Names and Microsoft's error code only, never values.
                 code = re.search(r"AADB2C\d+", str(data.get("error_description")))
                 _LOGGER.debug(
-                    "APS: Token refresh HTTP %s scope=%s fields=%s error=%s",
+                    "APS: Token refresh HTTP %s host=%s scope=%s fields=%s error=%s",
                     resp.status,
+                    host,
                     bool(scope),
                     sorted(data),
                     code[0] if code else None,
