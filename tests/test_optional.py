@@ -181,6 +181,9 @@ class Case(unittest.IsolatedAsyncioTestCase):
     def reply(self, method, url, **kwargs):
         name = url.partition("?")[0].rpartition("/")[2]
         self.requests.append((name, url, kwargs))
+        # The two reads that APS wants as a POST have a body, the others do not.
+        self.assertEqual(method, "POST" if name in (PEAK, COSTS) else "GET")
+        self.assertEqual(kwargs["json"] is not None, method == "POST")
         answer = self.answers[name]
         context = MagicMock()
         context.__aexit__ = AsyncMock(return_value=None)
