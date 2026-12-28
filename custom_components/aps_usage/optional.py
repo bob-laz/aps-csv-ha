@@ -12,13 +12,36 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any
 
 from homeassistant.util import dt as dt_util
 
 from .api import APSApiError, APSUsageAPI, APSUsageData
-from .billing import ARIZONA, flag, minute_of_day, number, parse_date
+from .billing import (
+    ARIZONA,
+    flag,
+    minute_of_day,
+    number,
+    parse_date,
+    rows,
+    section,
+    text,
+)
 from .const import OPTIONAL_REFRESH, OPTIONAL_RETRY
+from .models import (
+    ActiveIncident,
+    BillCost,
+    BillUsage,
+    Charges,
+    FinancialData,
+    OptionalValues,
+    OutageResponse,
+    PastIncident,
+    PastIncidents,
+    PeakDemand,
+    Period,
+    RateComparison,
+    RatePlan,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,13 +62,9 @@ class _Disagrees(APSApiError):
     """APS answered, but the answer does not fit the other data."""
 
 
-def peak_start(rows: list[Any], asked: date, expected: date) -> datetime:
+def peak_start(peaks: list[PeakDemand], asked: date, expected: date) -> datetime:
     """Return the hour of the cycle's peak, if APS has it on the calculated date."""
-    found = [
-        row
-        for row in rows
-        if isinstance(row, dict) and parse_date(row.get("billingDate")) == asked
-    ]
+    found = [peak for peak in peaks if parse_date(peak.get("billingDate")) == asked]
     if len(found) != 1:
         raise APSApiError("no single demand peak for the cycle")
     day = parse_date(found[0].get("peakDemandDate"))
@@ -57,20 +76,18 @@ def peak_start(rows: list[Any], asked: date, expected: date) -> datetime:
     return datetime.combine(day, time(*divmod(minute, 60)), ARIZONA)
 
 
-def _by(
-    key: Callable[[dict[str, Any]], Any], rows: list[Any]
-) -> dict[Any, dict[str, Any]]:
-    """Index rows, leaving out those that share a key: it is unclear which counts."""
-    found: dict[Any, list[dict[str, Any]]] = {}
-    for row in rows:
-        if isinstance(row, dict) and (value := key(row)):
-            found.setdefault(value, []).append(row)
-    return {value: same[0] if len(same) == 1 else {} for value, same in found.items()}
+def _by[K, R](key: Callable[[R], K | None], items: list[R]) -> dict[K, R | None]:
+    """Index items. None stands for those that share a key: it is unclear which counts."""
+    found: dict[K, list[R]] = {}
+    for item in items:
+        if value := key(item):
+            found.setdefault(value, []).append(item)
+    return {value: same[0] if len(same) == 1 else None for value, same in found.items()}
 
 
 def compare_bills(
-    usage: list[Any], costs: list[Any], issued: date | None
-) -> dict[str, Any]:
+    usage: list[BillUsage], costs: list[BillCost], issued: date | None
+) -> OptionalValues:
     """Return the last bill and the one a year before it.
 
     The cost comes from another response and is matched by bill ID.
@@ -78,15 +95,21 @@ def compare_bills(
     bills = _by(lambda row: parse_date(row.get("billCycleEndDate")), usage)
     if not bills:
         return {}
-    cost_by_id = _by(lambda row: row.get("billId"), costs)
+    cost_by_id = _by(lambda row: text(row.get("billId")), costs)
 
     def values(end: date | None) -> tuple[float | None, float | None]:
-        bill = bills[end] if end else {}
-        cost = cost_by_id.get(bill.get("billID"), {})
-        return number(bill.get("totalUsg")), number(cost.get("totalChargeAmt"))
+        bill = bills[end] if end else None
+        if not bill:
+            return None, None
+        cost = cost_by_id.get(text(bill.get("billID")) or "")
+        return (
+            number(bill.get("totalUsg")),
+            number(cost.get("totalChargeAmt")) if cost else None,
+        )
 
     last = max(bills)
-    listed = parse_date(bills[last].get("billDate")) or last
+    newest = bills[last]
+    listed = (parse_date(newest.get("billDate")) if newest else None) or last
     if issued and listed < issued:
         raise _Disagrees("the latest bill is not listed yet")
     before = min(bills, key=lambda end: abs(last - YEAR - end))
@@ -107,10 +130,11 @@ def compare_bills(
     }
 
 
-def compare_plans(comparison: dict[str, Any]) -> dict[str, Any]:
+def compare_plans(comparison: RateComparison) -> OptionalValues:
     """Return the plan with the lowest cost, and how much less it is than this one."""
-    plans = comparison.get("rateComparisonList")
-    if not isinstance(plans, list) or not all(isinstance(p, dict) for p in plans):
+    listed = comparison.get("rateComparisonList")
+    plans = rows(listed, RatePlan)
+    if not isinstance(listed, list) or len(plans) != len(listed):
         raise APSApiError("no readable rate plans")
     if comparison.get("ineligibleReasons"):
         return {}
@@ -118,7 +142,7 @@ def compare_plans(comparison: dict[str, Any]) -> dict[str, Any]:
     if len(current) != 1:
         raise APSApiError("no single current rate plan")
 
-    def bills(plan: dict[str, Any]) -> int:
+    def bills(plan: RatePlan) -> int:
         details = plan.get("billDetailsList")
         return len(details) if isinstance(details, list) else 0
 
@@ -142,7 +166,7 @@ def compare_plans(comparison: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def charges_so_far(charges: dict[str, Any]) -> dict[str, Any]:
+def charges_so_far(charges: Charges) -> OptionalValues:
     """Return the cost of the open cycle through yesterday, with taxes and fees."""
     # APS's website takes 0 days as "not available".
     if not number(charges.get("billingDays")) or charges.get("ineligibleReasons"):
@@ -153,44 +177,46 @@ def charges_so_far(charges: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _no_incident(*texts: Any) -> bool:
+def _no_incident(*texts: object) -> bool:
     return any(isinstance(text, str) and _NO_INCIDENT.search(text) for text in texts)
 
 
-def outage_active(status: int, data: Any, service_point: Any, now: datetime) -> bool:
+def outage_active(
+    status: int, data: object, service_point: str | None, now: datetime
+) -> bool:
     """Return whether APS reports an outage. Raises unless the answer is clear.
 
     The answer during an outage was never seen, only read about in APS's own code.
     """
-    data = data if isinstance(data, dict) else {}
-    if status == 400 and _no_incident(data.get("error"), data.get("message")):
+    response = section(data, OutageResponse)
+    if status == 400 and _no_incident(response.get("error"), response.get("message")):
         return False
     if status == 200:
-        reply = data.get("activeIncidentCallReply")
-        incident = reply.get("mRID") if isinstance(reply, dict) else None
-        if _no_incident(reply, incident):
+        reply = response.get("activeIncidentCallReply")
+        incident = section(reply, ActiveIncident)
+        if _no_incident(reply, incident.get("mRID")):
             return False
         # An incident number, not another message or our own service point again
-        incident_id = str(incident or "").strip()
+        incident_id = str(incident.get("mRID") or "").strip()
         if (
             re.fullmatch(r"\S*\d\S*", incident_id)
             and incident_id != str(service_point)
-            and not str(data.get("returnCode") or "").strip()
+            and not str(response.get("returnCode") or "").strip()
         ):
-            start = dt_util.parse_datetime(str(reply.get("powerWentOfAt") or ""))
+            start = dt_util.parse_datetime(str(incident.get("powerWentOfAt") or ""))
             if start and start.replace(tzinfo=start.tzinfo or ARIZONA) > now:
                 raise APSApiError("the outage has not started")
             return True
     raise APSApiError(f"unexpected outage answer (HTTP {status})")
 
 
-def last_outage(status: int, data: Any) -> dict[str, Any]:
+def last_outage(status: int, data: object) -> OptionalValues:
     """Return the start and length in minutes of the last finished outage."""
-    data = data if isinstance(data, dict) else {}
-    reply = data.get("archivedIncidentCallReply")
-    incidents = reply.get("incident") if isinstance(reply, dict) else None
+    response = section(data, OutageResponse)
+    reply = response.get("archivedIncidentCallReply")
+    incidents = section(reply, PastIncidents).get("incident")
     if status in (200, 400) and _no_incident(
-        data.get("error"), data.get("message"), reply, incidents
+        response.get("error"), response.get("message"), reply, incidents
     ):
         return {}
     if status != 200 or not isinstance(incidents, list):
@@ -198,13 +224,9 @@ def last_outage(status: int, data: Any) -> dict[str, Any]:
     periods = []
     for incident in incidents:
         # Skipping an unreadable outage would show an older one as the last.
-        period = incident.get("period") if isinstance(incident, dict) else None
-        start, end = (
-            dt_util.parse_datetime(str(period.get(key) or ""))
-            if isinstance(period, dict)
-            else None
-            for key in ("start", "end")
-        )
+        period = section(section(incident, PastIncident).get("period"), Period)
+        start = dt_util.parse_datetime(str(period.get("start") or ""))
+        end = dt_util.parse_datetime(str(period.get("end") or ""))
         if not start or not end or not start.tzinfo or not end.tzinfo or end < start:
             raise APSApiError("unreadable outage period")
         periods.append((start, end))
@@ -221,9 +243,9 @@ def last_outage(status: int, data: Any) -> dict[str, Any]:
 class _Cached:
     """Values that stay valid as long as the key is the same."""
 
-    key: tuple[Any, ...]
+    key: tuple[object, ...]
     due: datetime
-    values: dict[str, Any] = field(default_factory=dict)
+    values: OptionalValues = field(default_factory=OptionalValues)
 
 
 class APSOptionalData:
@@ -234,8 +256,8 @@ class APSOptionalData:
         self._cache: dict[str, _Cached] = {}
 
     async def async_update(
-        self, usage: APSUsageData, financial: dict[str, Any]
-    ) -> dict[str, Any]:
+        self, usage: APSUsageData, financial: FinancialData
+    ) -> OptionalValues:
         """Return the values that are known. Never raises for a failed request."""
         service = (usage.account_id, usage.sa_id, usage.sp_id)
         peak = financial.get("cycle_peak_date"), financial.get("cycle_peak_demand")
@@ -244,7 +266,7 @@ class APSOptionalData:
         outage, charges = await asyncio.gather(self._outage(usage), self._charges())
         # The outage history is read again when an outage starts or ends. It is not
         # kept from an earlier day, because another outage may have followed.
-        found = await asyncio.gather(
+        outages, peak_time, bills, plans = await asyncio.gather(
             self._daily(
                 "last outage",
                 (*service, usage.today, outage is True),
@@ -264,15 +286,21 @@ class APSOptionalData:
                 self._plans,
             ),
         )
-        result = {key: value for values in found for key, value in values.items()}
-        return {**result, **charges, "power_outage": outage}
+        return {
+            **outages,
+            **peak_time,
+            **bills,
+            **plans,
+            **charges,
+            "power_outage": outage,
+        }
 
     async def _daily(
         self,
         name: str,
-        key: tuple[Any, ...],
-        fetch: Callable[[], Awaitable[dict[str, Any]]],
-    ) -> dict[str, Any]:
+        key: tuple[object, ...],
+        fetch: Callable[[], Awaitable[OptionalValues]],
+    ) -> OptionalValues:
         """Fetch once a day, or at once if the key changes.
 
         The key holds what the values depend on, so after a failure the earlier ones
@@ -293,16 +321,16 @@ class APSOptionalData:
                 _log_failure(name, err)
         return cached.values
 
-    async def _peak(self, usage: APSUsageData, day: date | None) -> dict[str, Any]:
+    async def _peak(self, usage: APSUsageData, day: date | None) -> OptionalValues:
         yesterday = usage.today - timedelta(days=1)
         # The start of the cycle is also the end of the one before, so APS would
         # return the earlier peak for it.
         if not day or not usage.cycle_start or yesterday <= usage.cycle_start:
             return {}
-        rows = await self.api.get_peak_demand(yesterday)
-        return {"cycle_peak_time": peak_start(rows, yesterday, day)}
+        peaks = await self.api.get_peak_demand(yesterday)
+        return {"cycle_peak_time": peak_start(peaks, yesterday, day)}
 
-    async def _bills(self, usage: APSUsageData, issued: date | None) -> dict[str, Any]:
+    async def _bills(self, usage: APSUsageData, issued: date | None) -> OptionalValues:
         period = (usage.today - BILL_HISTORY, usage.today)
         return compare_bills(
             await self.api.get_bill_usage(*period),
@@ -310,7 +338,7 @@ class APSOptionalData:
             issued,
         )
 
-    async def _plans(self) -> dict[str, Any]:
+    async def _plans(self) -> OptionalValues:
         return compare_plans(await self.api.get_rate_comparison())
 
     async def _outage(self, usage: APSUsageData) -> bool | None:
@@ -322,14 +350,14 @@ class APSOptionalData:
             _log_failure("outage status", err)
             return None
 
-    async def _charges(self) -> dict[str, Any]:
+    async def _charges(self) -> OptionalValues:
         try:
             return charges_so_far(await self.api.get_charges())
         except Exception as err:  # noqa: BLE001
             _log_failure("charges so far", err)
             return {}
 
-    async def _last_outage(self) -> dict[str, Any]:
+    async def _last_outage(self) -> OptionalValues:
         return last_outage(*await self.api.get_past_outages())
 
 

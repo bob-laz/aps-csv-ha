@@ -5,6 +5,8 @@ from datetime import date, timedelta
 from types import SimpleNamespace
 
 from custom_components.aps_usage.api import WEEKDAY_FIELDS, APSUsageData
+from custom_components.aps_usage.binary_sensor import FLAGS
+from custom_components.aps_usage.models import FinancialData
 from custom_components.aps_usage.offpeak import is_off_peak_day
 from custom_components.aps_usage.sensor import DETAILS, APSDetailSensor
 
@@ -120,6 +122,12 @@ class OffPeakTests(unittest.TestCase):
         data = usage(date(2026, 12, 27), {"totalUsage": 28})
         data.cycle_start = date(2026, 12, 27)
         self.assertEqual(data.cycle_peak(), {})
+
+    def test_every_value_shown_is_a_known_field(self):
+        # Entities look values up by key, which the type checker cannot follow.
+        keys = {d.key for d in DETAILS if not d.daily_field} | {d.key for d in FLAGS}
+        keys -= {"hasEstimatedData", "hasMissingData"}  # From yesterday's reading.
+        self.assertLessEqual(keys, FinancialData.__annotations__.keys())
 
     def test_zero_temperature_is_unknown(self):
         description = next(d for d in DETAILS if d.daily_field == "avgTemp")

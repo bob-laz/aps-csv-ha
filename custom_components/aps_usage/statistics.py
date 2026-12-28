@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import date, datetime, timedelta
-from typing import Any
 
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.models import (
@@ -33,7 +32,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import EnergyConverter
 
 from .api import APSApiError, APSUsageAPI, APSUsageData, account_key
-from .billing import ARIZONA, minute_of_day, number
+from .billing import ARIZONA, minute_of_day, number, rows, text
 from .const import (
     DOMAIN,
     STATS_BACKFILL_DAYS,
@@ -42,6 +41,7 @@ from .const import (
     STATS_RECHECK_DAYS,
     STATS_REQUEST_DELAY_SECONDS,
 )
+from .models import HourTotal, Reading, UsageResponse
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -59,7 +59,7 @@ _DAY_MINUTES = 24 * 60
 
 
 def hourly_usage(
-    response: dict[str, Any], labels_end: bool | None = None
+    response: UsageResponse, labels_end: bool | None = None
 ) -> tuple[Hours, bool | None]:
     """Sum one day's readings by hour of day, for each statistic.
 
@@ -70,9 +70,8 @@ def hourly_usage(
     """
     readings = [
         (minute, item)
-        for item in response.get("series") or []
-        if isinstance(item, dict)
-        and (minute := minute_of_day(item.get("readTime") or item.get("date")))
+        for item in rows(response.get("series"), Reading)
+        if (minute := minute_of_day(item.get("readTime") or item.get("date")))
         is not None
     ]
     if readings and readings[0][0] == 0:
@@ -95,17 +94,17 @@ def hourly_usage(
     return (result if USAGE in result else {}), labels_end
 
 
-def range_usage(rows: list[Any]) -> dict[datetime, float]:
+def range_usage(totals: list[HourTotal]) -> dict[datetime, float]:
     """Read total usage by hour from the request that covers a whole year.
 
     Its times are the start of the hour, in Arizona time without an offset.
     """
     readings: dict[datetime, float] = {}
-    for row in rows:
-        kwh = number(row.get("Usg")) if isinstance(row, dict) else None
+    for row in rows(totals, HourTotal):
+        kwh = number(row.get("Usg"))
         try:
-            start = datetime.fromisoformat(row["Dt"])
-        except KeyError, TypeError, ValueError:
+            start = datetime.fromisoformat(text(row.get("Dt")) or "")
+        except ValueError:
             continue
         if kwh is None or kwh < 0 or start.tzinfo:
             continue
@@ -138,7 +137,7 @@ class APSStatistics:
         # When to look for older hours again, or None if there are none to add
         self._history_due: datetime | None = dt_util.utcnow()
 
-    def summary(self) -> dict[str, Any]:
+    def summary(self) -> dict[str, object]:
         """Describe the import since the last start, for diagnostics."""
         return {
             "running": self._lock.locked(),

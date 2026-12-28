@@ -5,8 +5,10 @@ from __future__ import annotations
 import math
 import re
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import cast
 from zoneinfo import ZoneInfo
+
+from .models import BillDetails, LatestBill, Premise, Service, ServiceList
 
 ARIZONA = ZoneInfo("America/Phoenix")
 
@@ -17,7 +19,24 @@ MAX_ISSUE_DELAY = timedelta(days=14)
 _TIME = re.compile(r"\b(\d{1,2}):(\d{2})(?::\d{2})?\s*([AP]M)?", re.IGNORECASE)
 
 
-def parse_date(value: Any) -> date | None:
+def section[T](value: object, kind: type[T]) -> T:
+    """Read part of a response as `kind`, or an empty one if it is not an object."""
+    return cast(T, value if isinstance(value, dict) else {})
+
+
+def rows[T](value: object, kind: type[T]) -> list[T]:
+    """Read the objects in a list as `kind`. Anything else in it is left out."""
+    if not isinstance(value, list):
+        return []
+    return [cast(T, row) for row in value if isinstance(row, dict)]
+
+
+def text(value: object) -> str | None:
+    """Read a name or an ID, which may be sent as a number."""
+    return str(value) if isinstance(value, str | int | float) else None
+
+
+def parse_date(value: object) -> date | None:
     """APS returns ISO service dates and US-formatted payment dates."""
     if isinstance(value, str):
         for fmt in ("%Y-%m-%d", "%m-%d-%Y", "%m/%d/%Y", "%m-%d-%y"):
@@ -41,18 +60,18 @@ def minute_of_day(label: object) -> int | None:
     return hour * 60 + minute if hour < 24 and minute < 60 else None
 
 
-def number(value: Any) -> float | None:
+def number(value: object) -> float | None:
     """Preserve explicit zeros and reject blanks and non-finite values."""
-    if isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, str | int | float):
         return None
     try:
         result = float(value)
-    except OverflowError, TypeError, ValueError:
+    except OverflowError, ValueError:
         return None
     return result if math.isfinite(result) else None
 
 
-def flag(value: Any) -> bool | None:
+def flag(value: object) -> bool | None:
     """Read bools, Y/N and true/false without treating 'false' as true."""
     return {
         "yes": True,
@@ -67,17 +86,15 @@ def flag(value: Any) -> bool | None:
 
 
 def billing_details(
-    service_list: dict[str, Any], sa_id: str | None, sp_id: str | None, today: date
-) -> dict[str, Any]:
+    response: object, sa_id: str | None, sp_id: str | None, today: date
+) -> BillDetails:
     """Match the active service used for usage. Account bills may span services."""
-    if not isinstance(service_list, dict):
-        service_list = {}
+    service_list = section(response, ServiceList)
     services = [
         service
-        for premise in service_list.get("premiseDetailsList") or []
-        if isinstance(premise, dict)
-        for service in premise.get("sASPDetails") or []
-        if isinstance(service, dict) and not service.get("sAEndDate")
+        for premise in rows(service_list.get("premiseDetailsList"), Premise)
+        for service in rows(premise.get("sASPDetails"), Service)
+        if not service.get("sAEndDate")
     ]
     matches = [
         s
@@ -87,10 +104,8 @@ def billing_details(
         and str(s.get("sAID")) == str(sa_id)
         and str(s.get("sPID")) == str(sp_id)
     ]
-    latest = service_list.get("latestBillDetails") or {}
-    if not isinstance(latest, dict):
-        latest = {}
-    active = matches[0] if len(matches) == 1 else {}
+    latest = section(service_list.get("latestBillDetails"), LatestBill)
+    active = matches[0] if len(matches) == 1 else Service()
     end = parse_date(active.get("billSegmentEndDate"))
     issued = parse_date(latest.get("billDate"))
     days = number(latest.get("billPeriodbillingDays"))
@@ -107,7 +122,7 @@ def billing_details(
         "rate_plan_start": parse_date(active.get("sARatePlanEffDate")),
         "bill_date": issued,
         "billing_days": int(days) if days and days.is_integer() and days > 0 else None,
-        "read_type": latest.get("readType") or None,
+        "read_type": text(latest.get("readType")) or None,
         "bill_past_due": flag(latest.get("isBillPastDue")),
         "bill_ready": flag(latest.get("isBillReadyForview")),
         "late_payment_charge_date": parse_date(latest.get("latePayChargeDate")),

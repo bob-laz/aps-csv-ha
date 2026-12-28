@@ -7,7 +7,6 @@ adds later cannot leak. Usage and amounts are left out too: only whether they ar
 from __future__ import annotations
 
 from collections import Counter
-from typing import Any
 
 from homeassistant.core import HomeAssistant
 
@@ -17,12 +16,12 @@ from .coordinator import APSConfigEntry
 
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: APSConfigEntry
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """Return the state of an account, also when its setup is failing."""
     coordinator = getattr(entry, "runtime_data", None)
     if coordinator is None:
         return {"loaded": False}
-    data = coordinator.data or {}
+    data = coordinator.data
     statistics = coordinator.statistics
     return {
         "loaded": True,
@@ -32,7 +31,7 @@ async def async_get_config_entry_diagnostics(
         "usage": _usage(data["usage"]) if data else None,
         "known_values": {
             key: value not in (None, "")
-            for key, value in sorted(data.get("financial", {}).items())
+            for key, value in sorted((data["financial"] if data else {}).items())
         },
         "hourly_statistics": statistics.summary() if statistics else None,
     }
@@ -47,7 +46,7 @@ def _error_types(err: BaseException | None) -> list[str]:
     return names
 
 
-def _usage(usage: APSUsageData) -> dict[str, Any]:
+def _usage(usage: APSUsageData) -> dict[str, object]:
     filled = Counter(
         field
         for row in usage.series
