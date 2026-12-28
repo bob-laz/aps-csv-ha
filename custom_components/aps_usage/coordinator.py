@@ -53,7 +53,7 @@ class APSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Fetch usage + financial data and return combined dict."""
         try:
             # Billing first: it finds the service agreement that usage is read for.
-            financial: dict = await self.api.get_financial_data()
+            financial: dict[str, Any] = await self.api.get_financial_data()
             usage: APSUsageData = await self.api.get_daily_usage(DAYS_OF_HISTORY)
             usage.cycle_start = financial.get("bill_segment_end_date")
             financial.update(usage.cycle_peak())

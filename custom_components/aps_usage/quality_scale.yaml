@@ -92,4 +92,4 @@ rules:
     status: todo
     comment: Requests are async, but there is no separate library yet.
   inject-websession: done
-  strict-typing: todo
+  strict-typing: done

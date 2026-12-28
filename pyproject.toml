@@ -10,6 +10,7 @@ lint = ["ruff==0.17.8"]
 # supported version is in tests/minimum.
 homeassistant = ["homeassistant>=2026.12.3"]
 coverage = ["coverage==7.18.1"]
+typing = ["mypy==2.5.0"]
 
 [tool.uv]
 package = false
@@ -20,6 +21,12 @@ environments = ["sys_platform == 'linux'", "sys_platform == 'darwin'"]
 branch = true
 parallel = true
 source = ["custom_components/aps_usage"]
+
+[tool.mypy]
+# The oldest supported Home Assistant runs on Python 3.13.
+python_version = "3.13"
+strict = true
+files = ["custom_components/aps_usage"]
 
 [tool.ruff]
 # The oldest supported Home Assistant runs on Python 3.13.

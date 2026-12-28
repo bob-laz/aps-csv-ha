@@ -17,6 +17,8 @@ from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
+# Newer Home Assistant versions use probatio. The oldest supported one needs voluptuous,
+# which still works but fails type checks.
 STEP_USER_DATA_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_USERNAME): str,
@@ -72,7 +74,7 @@ class APSUsageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=STEP_USER_DATA_SCHEMA,
+            data_schema=STEP_USER_DATA_SCHEMA,  # type: ignore[arg-type]
             errors=errors,
         )
 
@@ -100,7 +102,7 @@ class APSUsageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(
-                STEP_USER_DATA_SCHEMA,
+                STEP_USER_DATA_SCHEMA,  # type: ignore[arg-type]
                 {CONF_USERNAME: (user_input or entry.data)[CONF_USERNAME]},
             ),
             errors=errors,
@@ -135,7 +137,7 @@ class APSUsageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=STEP_REAUTH_DATA_SCHEMA,
+            data_schema=STEP_REAUTH_DATA_SCHEMA,  # type: ignore[arg-type]
             description_placeholders={"username": username},
             errors=errors,
         )

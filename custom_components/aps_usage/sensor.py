@@ -63,10 +63,10 @@ class _APSBase(APSEntity, SensorEntity):
         return None
 
     @property
-    def _financial(self) -> dict:
-        if self.coordinator.data:
-            return self.coordinator.data.get("financial", {})
-        return {}
+    def _financial(self) -> dict[str, Any]:
+        data = self.coordinator.data or {}
+        financial: dict[str, Any] = data.get("financial", {})
+        return financial
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -213,7 +213,7 @@ class APSDueDateSensor(_APSBase):
         super().__init__(coordinator, entry, "due_date")
 
     @property
-    def native_value(self):  # type: ignore[override]
+    def native_value(self) -> date | None:
         """Return due date as a date object."""
         return parse_date(self._financial.get("due_date"))
 
@@ -375,4 +375,7 @@ class APSDetailSensor(APSEntity, SensorEntity):
             value = data["usage"].yesterday_value(description.daily_field)
             # APS sends 0 degrees until it has a temperature.
             return (value or None) if description.daily_field == "avgTemp" else value
-        return data["financial"].get(description.key)
+        stored: str | date | datetime | float | None = data["financial"].get(
+            description.key
+        )
+        return stored

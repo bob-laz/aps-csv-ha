@@ -71,4 +71,5 @@ class APSFlag(APSEntity, BinarySensorEntity):
         data = self.coordinator.data
         if key in ("hasEstimatedData", "hasMissingData"):
             return flag(data["usage"].yesterday.get(key))
-        return data["financial"].get(key)
+        state: bool | None = data["financial"].get(key)
+        return state

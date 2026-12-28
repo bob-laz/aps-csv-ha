@@ -67,7 +67,7 @@ def flag(value: Any) -> bool | None:
 
 
 def billing_details(
-    service_list: dict, sa_id: str, sp_id: str, today: date
+    service_list: dict[str, Any], sa_id: str | None, sp_id: str | None, today: date
 ) -> dict[str, Any]:
     """Match the active service used for usage. Account bills may span services."""
     if not isinstance(service_list, dict):
