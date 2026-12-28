@@ -12,6 +12,7 @@ Usage: scripts/check [COMMAND] [latest|minimum]
   lint        ruff's lint rules
   format      formatting, without changing files
   fix         apply ruff's safe fixes and formatting
+  types       strict type checks, on the latest Home Assistant
   unit        unit tests
   registry    entities and device in a real Home Assistant registry
   statistics  hourly import with a real recorder database
@@ -35,6 +36,11 @@ python() {
 coverage() {
   uv run --quiet --locked --no-default-groups --group homeassistant --group coverage \
     coverage "$@"
+}
+
+types() {
+  uv run --quiet --locked --no-default-groups --group homeassistant --group typing \
+    mypy "$@"
 }
 
 # Home Assistant's quality scale asks for more than 95% in every module.
@@ -68,7 +74,7 @@ run_coverage() {
 run_all() {
   local failed=0 job name pids=()
   local jobs=(lint format "unit latest" "registry latest" "statistics latest"
-    "unit minimum" "registry minimum" "statistics minimum" coverage)
+    "unit minimum" "registry minimum" "statistics minimum" coverage types)
   logs=$(mktemp -d)
   trap 'rm -rf "$logs"' EXIT # logs is global so that this can still see it
 
@@ -78,6 +84,7 @@ run_all() {
     python -c 'import homeassistant.const as c; print("Home Assistant", c.__version__)'
   done
   coverage --version >/dev/null
+  types --version >/dev/null
 
   for job in "${jobs[@]}"; do
     # shellcheck disable=SC2086  # "unit latest" is two arguments
@@ -109,6 +116,7 @@ case ${1:-all} in
   registry) python tests/registry_smoke.py ;;
   statistics) python tests/statistics_smoke.py ;;
   coverage) run_coverage ;;
+  types) types ;;
   help | -h | --help) usage ;;
   *) usage >&2 && exit 2 ;;
 esac

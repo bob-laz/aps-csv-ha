@@ -57,9 +57,11 @@ def peak_start(rows: list[Any], asked: date, expected: date) -> datetime:
     return datetime.combine(day, time(*divmod(minute, 60)), ARIZONA)
 
 
-def _by(key: Callable[[dict], Any], rows: list[Any]) -> dict[Any, dict]:
+def _by(
+    key: Callable[[dict[str, Any]], Any], rows: list[Any]
+) -> dict[Any, dict[str, Any]]:
     """Index rows, leaving out those that share a key: it is unclear which counts."""
-    found: dict[Any, list[dict]] = {}
+    found: dict[Any, list[dict[str, Any]]] = {}
     for row in rows:
         if isinstance(row, dict) and (value := key(row)):
             found.setdefault(value, []).append(row)
@@ -116,7 +118,7 @@ def compare_plans(comparison: dict[str, Any]) -> dict[str, Any]:
     if len(current) != 1:
         raise APSApiError("no single current rate plan")
 
-    def bills(plan: dict) -> int:
+    def bills(plan: dict[str, Any]) -> int:
         details = plan.get("billDetailsList")
         return len(details) if isinstance(details, list) else 0
 
@@ -219,7 +221,7 @@ def last_outage(status: int, data: Any) -> dict[str, Any]:
 class _Cached:
     """Values that stay valid as long as the key is the same."""
 
-    key: tuple
+    key: tuple[Any, ...]
     due: datetime
     values: dict[str, Any] = field(default_factory=dict)
 
@@ -268,7 +270,7 @@ class APSOptionalData:
     async def _daily(
         self,
         name: str,
-        key: tuple,
+        key: tuple[Any, ...],
         fetch: Callable[[], Awaitable[dict[str, Any]]],
     ) -> dict[str, Any]:
         """Fetch once a day, or at once if the key changes.

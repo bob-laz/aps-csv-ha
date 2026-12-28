@@ -21,6 +21,7 @@ from homeassistant.components.recorder.models import (
     StatisticMetaData,
 )
 from homeassistant.components.recorder.statistics import (
+    StatisticsRow,
     async_add_external_statistics,
     get_last_statistics,
     statistics_during_period,
@@ -57,7 +58,9 @@ Hours = dict[str, dict[int, float]]
 _DAY_MINUTES = 24 * 60
 
 
-def hourly_usage(response: dict, labels_end: bool | None = None) -> tuple[Hours, bool]:
+def hourly_usage(
+    response: dict[str, Any], labels_end: bool | None = None
+) -> tuple[Hours, bool | None]:
     """Sum one day's readings by hour of day, for each statistic.
 
     A reading may be labelled with the start of its interval (first label 12 AM) or
@@ -92,7 +95,7 @@ def hourly_usage(response: dict, labels_end: bool | None = None) -> tuple[Hours,
     return (result if USAGE in result else {}), labels_end
 
 
-def range_usage(rows: list) -> dict[datetime, float]:
+def range_usage(rows: list[Any]) -> dict[datetime, float]:
     """Read total usage by hour from the request that covers a whole year.
 
     Its times are the start of the hour, in Arizona time without an offset.
@@ -254,11 +257,17 @@ class APSStatistics:
             return
 
         self._history_due = now + timedelta(seconds=STATS_HISTORY_RETRY_SECONDS)
-        if any(row["sum"] is None or row["state"] is None for row in stored):
+        hours = [
+            (row["start"], state, stored_sum)
+            for row in stored
+            if (state := row["state"]) is not None
+            and (stored_sum := row["sum"]) is not None
+        ]
+        if len(hours) != len(stored):
             raise APSApiError("stored hourly usage is incomplete")
         if self._newest and (
-            stored[-1]["start"] != self._newest[0]
-            or abs(stored[-1]["sum"] - self._newest[1]) > 0.01
+            hours[-1][0] != self._newest[0]
+            or abs(hours[-1][2] - self._newest[1]) > 0.01
         ):
             raise APSApiError("recent hourly usage is not stored yet")
         older = {
@@ -282,14 +291,15 @@ class APSStatistics:
         # Sums have to start near zero, because Home Assistant takes the first one as
         # that hour's usage. So every stored sum moves up by the usage added before it.
         # One import is one database transaction: all of this is stored, or nothing.
-        shift = total - (stored[0]["sum"] - stored[0]["state"])
+        _, first_state, first_sum = hours[0]
+        shift = total - (first_sum - first_state)
         rows.extend(
             StatisticData(
-                start=dt_util.utc_from_timestamp(row["start"]),
-                state=row["state"],
-                sum=round(row["sum"] + shift, 3),
+                start=dt_util.utc_from_timestamp(begin),
+                state=state,
+                sum=round(old_sum + shift, 3),
             )
-            for row in stored
+            for begin, state, old_sum in hours
         )
         self._import(usage.account_id, USAGE, rows)
         self._newest = None
@@ -346,7 +356,7 @@ class APSStatistics:
 
     async def _rows(
         self, statistic_id: str, start: datetime, end: datetime | None
-    ) -> list:
+    ) -> list[StatisticsRow]:
         """Return the stored hours in a period, oldest first."""
         found = await get_instance(self.hass).async_add_executor_job(
             statistics_during_period,
@@ -360,7 +370,7 @@ class APSStatistics:
         )
         return found.get(statistic_id, [])
 
-    async def _last(self, statistic_id: str) -> dict | None:
+    async def _last(self, statistic_id: str) -> StatisticsRow | None:
         found = await get_instance(self.hass).async_add_executor_job(
             get_last_statistics, self.hass, 1, statistic_id, True, {"sum"}
         )

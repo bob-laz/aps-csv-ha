@@ -1,6 +1,6 @@
 version: 2
 updates:
-  # Home Assistant, ruff and coverage. tests/minimum is left out on purpose: it holds the oldest
+  # Home Assistant, ruff, coverage and mypy. tests/minimum is left out on purpose: it holds the oldest
   # supported Home Assistant.
   - package-ecosystem: uv
     directory: /

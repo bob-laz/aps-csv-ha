@@ -204,11 +204,11 @@ class APSUsageData:
 
     def __init__(
         self,
-        series: list[dict],
-        bill_cycle_dates: list[dict],
+        series: list[dict[str, Any]],
+        bill_cycle_dates: list[dict[str, Any]],
         account_id: str,
-        sa_id: str,
-        sp_id: str,
+        sa_id: str | None,
+        sp_id: str | None,
         premise_id: str,
         premise_address: str,
         today: date | None = None,
@@ -233,12 +233,12 @@ class APSUsageData:
         self.premise_address = premise_address
 
     @property
-    def yesterday(self) -> dict:
+    def yesterday(self) -> dict[str, Any]:
         """Never borrow a different day's reading if APS omits a period."""
         return self.days.get(self.today - timedelta(days=1), {})
 
     @staticmethod
-    def reading(row: dict, field: str) -> float | None:
+    def reading(row: dict[str, Any], field: str) -> float | None:
         """Return a daily value. Usage includes the hours APS estimated."""
         value = number(row.get(field))
         if field in USAGE_FIELDS:
@@ -265,7 +265,7 @@ class APSUsageData:
         return value
 
     @staticmethod
-    def total(row: dict) -> float | None:
+    def total(row: dict[str, Any]) -> float | None:
         value = APSUsageData.reading(row, "totalUsage")
         return value if value is not None else number(row.get("totalDailyUsage"))
 
@@ -322,7 +322,7 @@ class APSUsageData:
     def off_peak_kwh_yesterday(self) -> float | None:
         return self.yesterday_value("offPeakUsage")
 
-    def cycle_peak(self) -> dict:
+    def cycle_peak(self) -> dict[str, Any]:
         """Return the largest reported daily on-peak demand and its own charge."""
         if not self.cycle_start or not self.days or self.cycle_start < min(self.days):
             return {}
