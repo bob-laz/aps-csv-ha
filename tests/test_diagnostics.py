@@ -1,5 +1,6 @@
 """The diagnostics file must explain a problem without revealing the account."""
 
+import asyncio
 import json
 import unittest
 from datetime import UTC, datetime, timedelta
@@ -83,6 +84,8 @@ def make_entry():
         data=None,
         last_exception=None,
         last_update_success=False,
+        async_update_listeners=MagicMock(),
+        reading=asyncio.Lock(),
     )
     return api, SimpleNamespace(runtime_data=coordinator, data=SECRETS)
 
@@ -108,6 +111,7 @@ class DiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         )
         coordinator = entry.runtime_data
         coordinator.data = await APSDataCoordinator._async_update_data(coordinator)
+        await APSDataCoordinator.async_load_optional(coordinator)
         coordinator.last_update_success = True
         coordinator.statistics = APSStatistics(None, api, SECRETS["username"])
         coordinator.statistics._imported = {TODAY: 876.54}

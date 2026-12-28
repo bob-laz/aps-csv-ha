@@ -1,5 +1,6 @@
 """Setup and password prompts in a real Home Assistant. All accounts are synthetic."""
 
+import asyncio
 import json
 import tempfile
 import unittest
@@ -20,6 +21,7 @@ from custom_components.aps_usage.api import (
     APSUsageAPI,
 )
 from custom_components.aps_usage.const import DOMAIN
+from custom_components.aps_usage.optional import APSOptionalData
 from custom_components.aps_usage.statistics import APSStatistics
 from tests.test_billing import usage_data
 
@@ -120,6 +122,46 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
 
     def prompts(self):
         return self.hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+    async def test_setup_does_not_wait_for_optional_data(self):
+        answered = asyncio.Event()
+        outages = iter((True, False))
+
+        async def optional(*_):
+            outage = next(outages)
+            await answered.wait()
+            return {"power_outage": outage}
+
+        with patch.object(APSOptionalData, "async_update", new=optional):
+            await self.submit()
+            (entry,) = self.entries()
+            self.assertIs(entry.state, ConfigEntryState.LOADED)
+            entity_id = next(
+                e.entity_id
+                for e in er.async_entries_for_config_entry(
+                    er.async_get(self.hass), entry.entry_id
+                )
+                if e.unique_id.endswith("_power_outage")
+            )
+            self.assertEqual(self.hass.states.get(entity_id).state, "unknown")
+            APSStatistics.async_update.assert_not_called()
+
+            # An update waits its turn, so the two cannot mix old and new data.
+            self.usage.reset_mock()
+            update = asyncio.create_task(entry.runtime_data.async_refresh())
+            await asyncio.sleep(0.01)
+            self.usage.assert_not_called()
+
+            seen = []
+            entry.runtime_data.async_add_listener(
+                lambda: seen.append(entry.runtime_data.data["financial"])
+            )
+            answered.set()
+            await update
+            await self.hass.async_block_till_done(wait_background_tasks=True)
+            self.assertEqual([f["power_outage"] for f in seen], [True, False])
+            self.assertEqual(self.hass.states.get(entity_id).state, "off")
+            self.assertEqual(APSStatistics.async_update.await_count, 2)
 
     async def test_setup_recovers_from_every_error(self):
         self.sign_in.side_effect = FAILURES[0][0]
