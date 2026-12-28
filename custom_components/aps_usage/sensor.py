@@ -330,6 +330,7 @@ DETAILS = (
     ),
     APSDescription(key="read_type", name="Last meter read type"),
     APSDescription(key="rate_plan", name="Rate plan"),
+    APSDescription(key="lowest_cost_plan", name="Lowest-cost rate plan"),
     APSDescription(
         key="yesterday_demand",
         name="Yesterday on-peak demand",
@@ -362,6 +363,7 @@ DETAILS = (
         entity_registry_enabled_default=False,
     ),
     money("bill_charges_change", "Bill charges change from a year ago"),
+    money("lowest_cost_plan_savings", "Lowest-cost rate plan savings"),
     money("auto_pay_amount", "AutoPay amount"),
     money("cycle_demand_charge", "Current cycle peak demand charge"),
     money(

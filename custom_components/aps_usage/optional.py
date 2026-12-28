@@ -14,7 +14,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 from .api import APSApiError, APSUsageAPI, APSUsageData
-from .billing import ARIZONA, minute_of_day, number, parse_date
+from .billing import ARIZONA, flag, minute_of_day, number, parse_date
 from .const import OPTIONAL_REFRESH, OPTIONAL_RETRY
 
 _LOGGER = logging.getLogger(__name__)
@@ -95,6 +95,41 @@ def compare_bills(
     }
 
 
+def compare_plans(comparison: dict[str, Any]) -> dict[str, Any]:
+    """Return the plan with the lowest cost, and how much less it is than this one."""
+    plans = comparison.get("rateComparisonList")
+    if not isinstance(plans, list) or not all(isinstance(p, dict) for p in plans):
+        raise APSApiError("no readable rate plans")
+    if comparison.get("ineligibleReasons"):
+        return {}
+    current = [plan for plan in plans if flag(plan.get("isCurrentRatePlan"))]
+    if len(current) != 1:
+        raise APSApiError("no single current rate plan")
+
+    def bills(plan: dict) -> int:
+        details = plan.get("billDetailsList")
+        return len(details) if isinstance(details, list) else 0
+
+    # A total over fewer bills would look cheaper. The current plan comes first, so
+    # that it wins a tie.
+    costs = [
+        (cost, plan)
+        for plan in (*current, *(plan for plan in plans if plan is not current[0]))
+        if bills(plan) == bills(current[0])
+        and (cost := number(plan.get("totalBilledAmount"))) is not None
+    ]
+    if not costs or costs[0][1] is not current[0]:
+        raise APSApiError("no cost for the current rate plan")
+    if len(costs) < 2:
+        return {}  # nothing to compare with
+    lowest, plan = min(costs, key=lambda item: item[0])
+    name = plan.get("rateScheduleDescription") or plan.get("rateScheduleCode")
+    return {
+        "lowest_cost_plan": str(name).strip()[:255] if name else None,
+        "lowest_cost_plan_savings": round(costs[0][0] - lowest, 2),
+    }
+
+
 @dataclass
 class _Cached:
     """Values that stay valid as long as the key is the same."""
@@ -126,6 +161,11 @@ class APSOptionalData:
             ),
             self._daily(
                 "past bills", (*service, issued), lambda: self._bills(usage, issued)
+            ),
+            self._daily(
+                "rate comparison",
+                (*service, issued, financial.get("rate_plan")),
+                self._plans,
             ),
         )
         return {key: value for values in found for key, value in values.items()}
@@ -172,6 +212,9 @@ class APSOptionalData:
             await self.api.get_bill_costs(*period),
             issued,
         )
+
+    async def _plans(self) -> dict[str, Any]:
+        return compare_plans(await self.api.get_rate_comparison())
 
 
 def _log_failure(name: str, err: Exception) -> None:

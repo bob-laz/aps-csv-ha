@@ -75,6 +75,11 @@ entities use the same coordinator and existing API responses.
   year ago. They cover this service, while **Last bill charges** covers the whole
   account. **Last bill usage** is the kWh of the last bill.
 
+- **Lowest-cost rate plan** is the plan on which your past bills would have cost the
+  least, from APS's own comparison. **Lowest-cost rate plan savings** is how much less
+  that is in total, over all bills APS compared. If you already have that plan, it is
+  0. Past usage does not show how your use would change on another plan.
+
 For automations, save the last processed boundary in a persistent helper.
 Only advance it on a valid, later date. When a bill arrives several days late,
 replay local demand readings since the new boundary before updating the peak.

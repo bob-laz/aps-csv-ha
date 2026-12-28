@@ -91,6 +91,7 @@ BILL_HISTORY_URL = (
 )
 # Cost of past bills. Also a read, although it is a POST.
 BILL_COSTS_URL = "https://mobi.aps.com/customerhistoryservices/v1/billandbudgetinfo"
+RATE_COMPARE_URL = "https://mobi.aps.com/ccb-billing/v1/getresidentialratecompare"
 # Long enough to include the last bill, even if one is late
 BILL_HISTORY_DAYS = 120
 
@@ -740,6 +741,23 @@ class APSUsageAPI:
                 status, data, "getBillAndBudgetInfoResponse", "getBillAndBudgetInfoRes"
             ),
             "bills",
+        )
+
+    async def get_rate_comparison(self) -> dict[str, Any]:
+        """Fetch what past bills would have cost on other rate plans."""
+        status, data = await self._read(
+            RATE_COMPARE_URL,
+            params={
+                "account-id": self._account_id or "",
+                "service-agreement-id": self._sa_id or "",
+                "user-name": self._profile.get("userId") or self._username,
+            },
+        )
+        return _unwrap(
+            status,
+            data,
+            "getResidentialRateCompareResponse",
+            "getResidentialRateCompareRes",
         )
 
     def _bill_history_params(self, start: date, end: date) -> dict[str, str]:

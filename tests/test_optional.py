@@ -18,6 +18,7 @@ PEAK_DAY = date(2027, 2, 16)
 PEAK = "getbilledpeakdemandsbydates"
 USAGE = "getbilledusagehistory"
 COSTS = "billandbudgetinfo"
+PLANS = "getresidentialratecompare"
 
 
 def peak(day="2027-02-16", time="05:00 PM", asked="2027-02-23"):
@@ -69,11 +70,36 @@ def costs(**amounts):
     }
 
 
+def plan(name, total, current=False, count=12):
+    return {
+        "rateScheduleCode": f"R-{name}",
+        "rateScheduleDescription": name,
+        "isCurrentRatePlan": current,
+        "isMEP": False,
+        "totalBilledAmount": total,
+        "billDetailsList": [{}] * count,
+    }
+
+
+def plans(*rows, **extra):
+    return {
+        "getResidentialRateCompareResponse": {
+            "getResidentialRateCompareRes": {
+                "ineligibleReasons": [],
+                "rateComparisonList": list(rows),
+                "returnCode": "",
+                **extra,
+            }
+        }
+    }
+
+
 ENDS = ("2026-01-08", "2026-02-06", "2026-03-10", "2027-01-08", "2027-02-08")
 # What APS answers when all is well, by the end of the address
 ANSWERS = {
     PEAK: (200, peak()),
     USAGE: (200, bills(*ENDS)),
+    PLANS: (200, plans(plan("Fixed", "1500"), plan("Demand", "1420.5", True))),
     COSTS: (200, costs(**{"2026-02-06": "80.50", "2027-02-08": "100.25"})),
 }
 
@@ -307,6 +333,49 @@ class BillTests(Case):
         values, requests = await self.update(hours=24)
         self.assertIn(COSTS, requests)
         self.assertEqual(values["bill_charges_change"], 19.75)
+
+
+class PlanTests(Case):
+    async def compare(self, *rows, **extra):
+        self.optional = APSOptionalData(self.api)
+        self.answers[PLANS] = (200, plans(*rows, **extra))
+        values, _ = await self.update()
+        return values.get("lowest_cost_plan"), values.get("lowest_cost_plan_savings")
+
+    async def test_lowest_cost(self):
+        now = plan("Demand", "1420.50", True)
+        self.assertEqual(
+            await self.compare(plan("Fixed", "1500"), now, plan("Time", "1400.25")),
+            ("Time", 20.25),
+        )
+        self.assertEqual(await self.compare(plan("Fixed", 1500), now), ("Demand", 0))
+        # A tie stays with the current plan.
+        same = plan("Fixed", "1420.50")
+        self.assertEqual(await self.compare(same, now), ("Demand", 0))
+        # Not over the same bills, or without a cost
+        for other in (plan("Fixed", "900", count=8), plan("Fixed", "")):
+            self.assertEqual(
+                await self.compare(other, now, plan("Time", "1400.25")), ("Time", 20.25)
+            )
+        nameless = {**plan("Time", "1400"), "rateScheduleDescription": ""}
+        self.assertEqual(await self.compare(now, nameless), ("R-Time", 20.5))
+
+    async def test_no_comparison_is_unknown(self):
+        now = plan("Demand", "1420.50", True)
+        for rows in (
+            (),
+            (None,),
+            (now,),
+            (now, now),
+            (plan("Fixed", "1500"),),
+            (plan("Fixed", "1500"), plan("Demand", "", True)),
+        ):
+            with self.subTest(rows=rows):
+                self.assertEqual(await self.compare(*rows), (None, None))
+        self.assertEqual(
+            await self.compare(plan("Fixed", 1), now, ineligibleReasons=["x"]),
+            (None, None),
+        )
 
 
 if __name__ == "__main__":
