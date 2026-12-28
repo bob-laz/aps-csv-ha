@@ -48,13 +48,11 @@ rules:
   entity-unavailable: done
   integration-owner: done
   log-when-unavailable: done
-  parallel-updates:
-    status: todo
-    comment: Set PARALLEL_UPDATES in both platforms.
+  parallel-updates: done
   reauthentication-flow: done
   test-coverage:
-    status: todo
-    comment: Coverage is not measured yet; the rule needs more than 95%.
+    status: done
+    comment: scripts/check coverage requires more than 95% in every module.
   # Gold
   devices: done
   diagnostics: todo
@@ -65,7 +63,7 @@ rules:
     status: exempt
     comment: Cloud service.
   docs-data-update: done
-  docs-examples: todo
+  docs-examples: done
   docs-known-limitations: todo
   docs-supported-devices:
     status: exempt

@@ -9,11 +9,16 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 from homeassistant.components.sensor.const import DEVICE_CLASS_STATE_CLASSES
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from custom_components.aps_usage import binary_sensor, sensor
 from custom_components.aps_usage.api import (
     APSApiError,
+    APSAuthError,
+    APSInvalidCredentials,
     APSUsageAPI,
     APSUsageData,
     account_key,
@@ -21,6 +26,7 @@ from custom_components.aps_usage.api import (
 from custom_components.aps_usage.billing import (
     billing_details,
     flag,
+    minute_of_day,
     number,
     parse_date,
 )
@@ -316,6 +322,19 @@ class BillingTests(unittest.TestCase):
         self.assertTrue(flag("YES"))
         self.assertFalse(flag("No"))
 
+    def test_unreadable_values_are_unknown(self):
+        for label in (None, "", "noon", "13:00 PM", "24:00", "10:75"):
+            self.assertIsNone(minute_of_day(label), label)
+        self.assertEqual(minute_of_day("12:30 AM"), 30)
+        for value in (True, None, "nan", "inf", "12 kWh", 10**400):
+            self.assertIsNone(number(value), value)
+        for services, latest in ((None, None), ([], []), ({}, "none")):
+            data = {"premiseDetailsList": services, "latestBillDetails": latest}
+            for response in (services, data):
+                self.assertIsNone(
+                    billing_details(response, "a", "p", TODAY)["bill_segment_end_date"]
+                )
+
 
 class PlatformTests(unittest.IsolatedAsyncioTestCase):
     async def test_response_to_device(self):
@@ -408,6 +427,40 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
         )
         coordinator.last_update_success = False
         self.assertTrue(all(not e.available for e in sensors))
+
+    async def test_failed_updates(self):
+        """Only a rejected password asks the user to sign in again."""
+        for error, expected in (
+            (APSInvalidCredentials("no"), ConfigEntryAuthFailed),
+            (APSAuthError("limited"), UpdateFailed),
+            (aiohttp.ClientConnectionError("offline"), UpdateFailed),
+            (TimeoutError(), UpdateFailed),
+            (KeyError("changed"), UpdateFailed),
+        ):
+            for failing in ("get_financial_data", "get_daily_usage"):
+                api = MagicMock()
+                api.get_financial_data = AsyncMock(return_value={})
+                api.get_daily_usage = AsyncMock(return_value=usage_data())
+                setattr(api, failing, AsyncMock(side_effect=error))
+                with (
+                    self.subTest(error=error, failing=failing),
+                    self.assertRaises(expected),
+                ):
+                    await APSDataCoordinator._async_update_data(
+                        SimpleNamespace(api=api, optional=APSOptionalData(api))
+                    )
+
+    async def test_no_data_and_unreadable_amounts_are_unknown(self):
+        amounts = {"outstanding_balance": "n/a", "last_payment_amount": ""}
+        for data in (None, {"usage": None, "financial": amounts}):
+            coordinator = SimpleNamespace(data=data, last_update_success=False)
+            entry = SimpleNamespace(unique_id="demo", runtime_data=coordinator)
+            entities = []
+            await sensor.async_setup_entry(None, entry, entities.extend)
+            for entity in entities[:8]:
+                with self.subTest(entity=entity.unique_id, data=data):
+                    self.assertIsNone(entity.native_value)
+                    self.assertNotIn("latest_data_date", entity.extra_state_attributes)
 
     async def test_every_flag_has_worded_states(self):
         root = Path(binary_sensor.__file__).parent

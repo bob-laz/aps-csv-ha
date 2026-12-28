@@ -59,3 +59,5 @@ jobs:
         if: ${{ !cancelled() }}
       - run: scripts/check statistics ${{ matrix.homeassistant }}
         if: ${{ !cancelled() }}
+      - run: scripts/check coverage
+        if: ${{ !cancelled() && matrix.homeassistant == 'latest' }}

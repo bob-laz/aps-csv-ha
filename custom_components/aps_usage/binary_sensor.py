@@ -11,6 +11,9 @@ from .billing import flag
 from .coordinator import APSConfigEntry, APSDataCoordinator
 from .entity import APSEntity
 
+# The coordinator does the fetching, so entities need no limit of their own.
+PARALLEL_UPDATES = 0
+
 # States are worded in strings.json. Automations still see on and off.
 FLAGS = (
     BinarySensorEntityDescription(

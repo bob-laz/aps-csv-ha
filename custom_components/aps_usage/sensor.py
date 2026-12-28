@@ -17,9 +17,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import APSUsageData
-from .billing import parse_date
+from .billing import number, parse_date
 from .coordinator import APSConfigEntry, APSDataCoordinator
 from .entity import APSEntity
+
+# The coordinator does the fetching, so entities need no limit of their own.
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
@@ -191,11 +194,7 @@ class APSBalanceSensor(_APSBase):
 
     @property
     def native_value(self) -> float | None:
-        val = self._financial.get("outstanding_balance")
-        try:
-            return float(val) if val is not None else None
-        except (ValueError, TypeError):
-            return None
+        return number(self._financial.get("outstanding_balance"))
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -241,11 +240,7 @@ class APSLastPaymentSensor(_APSBase):
 
     @property
     def native_value(self) -> float | None:
-        val = self._financial.get("last_payment_amount")
-        try:
-            return float(val) if val is not None else None
-        except (ValueError, TypeError):
-            return None
+        return number(self._financial.get("last_payment_amount"))
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
