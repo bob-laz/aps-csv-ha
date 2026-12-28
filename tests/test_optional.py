@@ -16,6 +16,8 @@ LOGGER = logging.getLogger("custom_components.aps_usage")
 START = date(2027, 2, 8)
 PEAK_DAY = date(2027, 2, 16)
 PEAK = "getbilledpeakdemandsbydates"
+USAGE = "getbilledusagehistory"
+COSTS = "billandbudgetinfo"
 
 
 def peak(day="2027-02-16", time="05:00 PM", asked="2027-02-23"):
@@ -32,8 +34,48 @@ def peak(day="2027-02-16", time="05:00 PM", asked="2027-02-23"):
     }
 
 
+def bills(*ends, **row):
+    """Bills of 100 kWh plus one for each earlier bill, unless given."""
+    return {
+        "getBilledUsageHistoryResponse": {
+            "getBilledUsageHistoryRes": {
+                "bills": [
+                    {
+                        "billID": f"SECRET-{end}",
+                        "billDate": end,
+                        "billCycleEndDate": end,
+                        "totalUsg": str(100 + n),
+                        **row,
+                    }
+                    for n, end in enumerate(ends)
+                ],
+                "returnCode": "",
+            }
+        }
+    }
+
+
+def costs(**amounts):
+    return {
+        "getBillAndBudgetInfoResponse": {
+            "getBillAndBudgetInfoRes": {
+                "bills": [
+                    {"billId": f"SECRET-{end}", "totalChargeAmt": amount}
+                    for end, amount in amounts.items()
+                ],
+                "returnCode": "",
+            }
+        }
+    }
+
+
+ENDS = ("2026-01-08", "2026-02-06", "2026-03-10", "2027-01-08", "2027-02-08")
 # What APS answers when all is well, by the end of the address
-ANSWERS = {PEAK: (200, peak())}
+ANSWERS = {
+    PEAK: (200, peak()),
+    USAGE: (200, bills(*ENDS)),
+    COSTS: (200, costs(**{"2026-02-06": "80.50", "2027-02-08": "100.25"})),
+}
 
 
 class Case(unittest.IsolatedAsyncioTestCase):
@@ -215,6 +257,56 @@ class PeakTests(Case):
         self.now = datetime(2027, 2, 9, 18, tzinfo=UTC)
         _, requests = await self.update()
         self.assertNotIn(PEAK, requests)
+
+
+class BillTests(Case):
+    async def test_last_bill_and_a_year_ago(self):
+        values, requests = await self.update()
+        self.assertEqual((requests.count(USAGE), requests.count(COSTS)), (1, 1))
+        for key, expected in {
+            "last_bill_usage": 104,
+            "year_ago_bill_usage": 101,
+            "bill_usage_change": 3,
+            "year_ago_bill_charges": 80.5,
+            "bill_charges_change": 19.75,
+        }.items():
+            self.assertEqual(values[key], expected, key)
+
+    async def test_no_bill_a_year_ago(self):
+        self.answers[USAGE] = (200, bills("2026-03-10", "2027-02-08"))
+        values, _ = await self.update()
+        self.assertEqual(values["last_bill_usage"], 101)
+        self.assertIsNone(values["bill_usage_change"])
+        self.assertIsNone(values["bill_charges_change"])
+        self.answers[USAGE] = (200, bills())
+        values, _ = await self.update(hours=24)
+        self.assertIsNone(values.get("last_bill_usage"))
+
+    async def test_unclear_bills_are_unknown(self):
+        # Two bills for the same period, and a blank cost
+        self.answers[USAGE] = (200, bills("2026-02-06", "2027-02-08", "2027-02-08"))
+        self.answers[COSTS] = (200, costs(**{"2027-02-08": ""}))
+        values, _ = await self.update()
+        self.assertEqual(values["year_ago_bill_usage"], 100)
+        for key in ("last_bill_usage", "bill_usage_change", "bill_charges_change"):
+            self.assertIsNone(values[key])
+
+    async def test_new_bill_replaces_the_old_values(self):
+        await self.update()
+        self.financial["bill_date"] = date(2027, 2, 20)
+        values, requests = await self.update(hours=1)
+        self.assertIn(USAGE, requests)
+        self.assertIsNone(values.get("last_bill_usage"))  # not listed yet
+        self.answers[USAGE] = (200, bills(*ENDS, billDate="2027-02-20"))
+        values, _ = await self.update(hours=6)
+        self.assertEqual(values["last_bill_usage"], 104)
+
+    async def test_kept_after_a_failure_while_the_bill_is_the_same(self):
+        await self.update()
+        self.answers[COSTS] = (500, "")
+        values, requests = await self.update(hours=24)
+        self.assertIn(COSTS, requests)
+        self.assertEqual(values["bill_charges_change"], 19.75)
 
 
 if __name__ == "__main__":

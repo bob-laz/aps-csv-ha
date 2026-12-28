@@ -6,6 +6,7 @@ it never fails the update and never signs in.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -13,10 +14,15 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 from .api import APSApiError, APSUsageAPI, APSUsageData
-from .billing import ARIZONA, minute_of_day, parse_date
+from .billing import ARIZONA, minute_of_day, number, parse_date
 from .const import OPTIONAL_REFRESH, OPTIONAL_RETRY
 
 _LOGGER = logging.getLogger(__name__)
+
+BILL_HISTORY = timedelta(days=730)
+YEAR = timedelta(days=365)
+# Meter reads move by some days, so "a year ago" is the bill closest to that date.
+YEAR_AGO_TOLERANCE = timedelta(days=15)
 
 
 class _Disagrees(APSApiError):
@@ -41,6 +47,54 @@ def peak_start(rows: list[Any], asked: date, expected: date) -> datetime:
     return datetime.combine(day, time(*divmod(minute, 60)), ARIZONA)
 
 
+def _by(key: Callable[[dict], Any], rows: list[Any]) -> dict[Any, dict]:
+    """Index rows, leaving out those that share a key: it is unclear which counts."""
+    found: dict[Any, list[dict]] = {}
+    for row in rows:
+        if isinstance(row, dict) and (value := key(row)):
+            found.setdefault(value, []).append(row)
+    return {value: same[0] if len(same) == 1 else {} for value, same in found.items()}
+
+
+def compare_bills(
+    usage: list[Any], costs: list[Any], issued: date | None
+) -> dict[str, Any]:
+    """Return the last bill and the one a year before it.
+
+    The cost comes from another response and is matched by bill ID.
+    """
+    bills = _by(lambda row: parse_date(row.get("billCycleEndDate")), usage)
+    if not bills:
+        return {}
+    cost_by_id = _by(lambda row: row.get("billId"), costs)
+
+    def values(end: date | None) -> tuple[float | None, float | None]:
+        bill = bills[end] if end else {}
+        cost = cost_by_id.get(bill.get("billID"), {})
+        return number(bill.get("totalUsg")), number(cost.get("totalChargeAmt"))
+
+    last = max(bills)
+    listed = parse_date(bills[last].get("billDate")) or last
+    if issued and listed < issued:
+        raise _Disagrees("the latest bill is not listed yet")
+    before = min(bills, key=lambda end: abs(last - YEAR - end))
+    kwh, charges = values(last)
+    old_kwh, old_charges = values(
+        before if abs(last - YEAR - before) <= YEAR_AGO_TOLERANCE else None
+    )
+
+    def change(new: float | None, old: float | None) -> float | None:
+        return None if new is None or old is None else round(new - old, 2)
+
+    return {
+        "last_bill_usage": kwh,
+        "year_ago_bill_usage": old_kwh,
+        "bill_usage_change": change(kwh, old_kwh),
+        "year_ago_bill_charges": old_charges,
+        "bill_charges_change": change(charges, old_charges),
+    }
+
+
 @dataclass
 class _Cached:
     """Values that stay valid as long as the key is the same."""
@@ -63,11 +117,18 @@ class APSOptionalData:
         """Return the values that are known. Never raises for a failed request."""
         service = (usage.account_id, usage.sa_id, usage.sp_id)
         peak = financial.get("cycle_peak_date"), financial.get("cycle_peak_demand")
-        return await self._daily(
-            "demand peak",
-            (*service, usage.cycle_start, *peak),
-            lambda: self._peak(usage, peak[0]),
+        issued = financial.get("bill_date")
+        found = await asyncio.gather(
+            self._daily(
+                "demand peak",
+                (*service, usage.cycle_start, *peak),
+                lambda: self._peak(usage, peak[0]),
+            ),
+            self._daily(
+                "past bills", (*service, issued), lambda: self._bills(usage, issued)
+            ),
         )
+        return {key: value for values in found for key, value in values.items()}
 
     async def _daily(
         self,
@@ -103,6 +164,14 @@ class APSOptionalData:
             return {}
         rows = await self.api.get_peak_demand(yesterday)
         return {"cycle_peak_time": peak_start(rows, yesterday, day)}
+
+    async def _bills(self, usage: APSUsageData, issued: date | None) -> dict[str, Any]:
+        period = (usage.today - BILL_HISTORY, usage.today)
+        return compare_bills(
+            await self.api.get_bill_usage(*period),
+            await self.api.get_bill_costs(*period),
+            issued,
+        )
 
 
 def _log_failure(name: str, err: Exception) -> None:

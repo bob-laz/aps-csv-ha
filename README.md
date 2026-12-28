@@ -68,6 +68,13 @@ entities use the same coordinator and existing API responses.
   separately, so it is only shown when both agree on the date. Otherwise it is
   unknown.
 
+- **Bill usage change from a year ago** and **Bill charges change from a year ago**
+  compare the last bill with the one whose meter read is closest to a year earlier.
+  A negative value means less than a year ago. The two bills can cover a different
+  number of days or another rate plan. Both are unknown until there is a bill from a
+  year ago. They cover this service, while **Last bill charges** covers the whole
+  account. **Last bill usage** is the kWh of the last bill.
+
 For automations, save the last processed boundary in a persistent helper.
 Only advance it on a valid, later date. When a bill arrives several days late,
 replay local demand readings since the new boundary before updating the peak.
@@ -81,7 +88,7 @@ Blindly clearing a live tracker at statement arrival can discard an early peak.
 | Statement | Billing days, read type, average temperature, beginning and ending balances, payments, adjustments, corrections, current charges, ready and past-due flags |
 | Payments | New charges, last payment date, late charge date, AutoPay enrollment, withdrawal date and amount, budget billing enrollment |
 | Service | Service start and rate plan effective date |
-| Optional (disabled by default) | Overnight usage, estimated kWh by period, estimated energy charge, total and per-period energy charges |
+| Optional (disabled by default) | Year-ago bill usage and charges, overnight usage, estimated kWh by period, estimated energy charge, total and per-period energy charges |
 
 AutoPay, budget billing, online bill, payment status, and estimated or missing
 readings show worded states. Automations use `on` and `off` for them. APS does

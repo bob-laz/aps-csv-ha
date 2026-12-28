@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Any
 
@@ -278,18 +278,24 @@ def day(key: str, title: str) -> APSDescription:
     return APSDescription(key=key, name=title, device_class=SensorDeviceClass.DATE)
 
 
-def daily_kwh(
-    key: str, title: str, field: str, enabled: bool = False
+def kwh(
+    key: str, title: str, field: str | None = None, enabled: bool = True
 ) -> APSDescription:
     return APSDescription(
         key=key,
-        name=f"Yesterday {title} usage",
+        name=title,
         daily_field=field,
         device_class=SensorDeviceClass.ENERGY,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         entity_registry_enabled_default=enabled,
         suggested_display_precision=2,
     )
+
+
+def daily_kwh(
+    key: str, title: str, field: str, enabled: bool = False
+) -> APSDescription:
+    return kwh(key, f"Yesterday {title} usage", field, enabled)
 
 
 def temperature(key: str, title: str, field: str | None = None) -> APSDescription:
@@ -348,6 +354,14 @@ DETAILS = (
     money("bill_corrections", "Last bill corrections"),
     money("bill_charges", "Last bill charges"),
     money("bill_ending_balance", "Last bill ending balance"),
+    kwh("last_bill_usage", "Last bill usage"),
+    kwh("year_ago_bill_usage", "Year-ago bill usage", enabled=False),
+    kwh("bill_usage_change", "Bill usage change from a year ago"),
+    replace(
+        money("year_ago_bill_charges", "Year-ago bill charges"),
+        entity_registry_enabled_default=False,
+    ),
+    money("bill_charges_change", "Bill charges change from a year ago"),
     money("auto_pay_amount", "AutoPay amount"),
     money("cycle_demand_charge", "Current cycle peak demand charge"),
     money(

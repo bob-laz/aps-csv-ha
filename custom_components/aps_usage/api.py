@@ -89,6 +89,8 @@ ACCOUNT_DETAILS_URL = (
 BILL_HISTORY_URL = (
     "https://mobi.aps.com/customerhistoryservices/v1/getbilledusagehistory"
 )
+# Cost of past bills. Also a read, although it is a POST.
+BILL_COSTS_URL = "https://mobi.aps.com/customerhistoryservices/v1/billandbudgetinfo"
 # Long enough to include the last bill, even if one is late
 BILL_HISTORY_DAYS = 120
 
@@ -701,6 +703,55 @@ class APSUsageAPI:
         )
         return _rows(_unwrap(status, data), "peakDemands")
 
+    async def get_bill_usage(self, start: date, end: date) -> list[Any]:
+        """Fetch the usage of past bills."""
+        status, data = await self._read(
+            BILL_HISTORY_URL, params=self._bill_history_params(start, end)
+        )
+        return _rows(
+            _unwrap(
+                status,
+                data,
+                "getBilledUsageHistoryResponse",
+                "getBilledUsageHistoryRes",
+            ),
+            "bills",
+        )
+
+    async def get_bill_costs(self, start: date, end: date) -> list[Any]:
+        """Fetch the cost of past bills."""
+        status, data = await self._read(
+            BILL_COSTS_URL,
+            body={
+                "getBillAndBudgetInfoRequest": {
+                    "accountId": self._account_id or "",
+                    "personId": self._profile.get("PersonId") or "",
+                    "emailAddress": self._email or "",
+                    "userName": self._username,
+                    "cssUser": CSS_USER,
+                    "startDate": start.isoformat(),
+                    "endDate": end.isoformat(),
+                    "saIdList": [{"saId": self._sa_id or ""}],
+                }
+            },
+        )
+        return _rows(
+            _unwrap(
+                status, data, "getBillAndBudgetInfoResponse", "getBillAndBudgetInfoRes"
+            ),
+            "bills",
+        )
+
+    def _bill_history_params(self, start: date, end: date) -> dict[str, str]:
+        return {
+            "css-user": CSS_USER,
+            "user-name": self._username,
+            "account-id": self._account_id or "",
+            "start-date": start.isoformat(),
+            "end-date": end.isoformat(),
+            "sa-id": self._sa_id or "",
+        }
+
     async def _get_usage(self, url: str, **dates: str) -> dict[str, Any]:
         """Query a usage endpoint for the active service."""
         await self._ensure_authenticated()
@@ -894,14 +945,7 @@ class APSUsageAPI:
         today = datetime.now(ARIZONA).date()
         data = await self._get(
             BILL_HISTORY_URL,
-            {
-                "css-user": CSS_USER,
-                "user-name": self._username,
-                "account-id": self._account_id or "",
-                "start-date": (today - timedelta(days=BILL_HISTORY_DAYS)).isoformat(),
-                "end-date": today.isoformat(),
-                "sa-id": self._sa_id,
-            },
+            self._bill_history_params(today - timedelta(days=BILL_HISTORY_DAYS), today),
         )
         history = (data.get("getBilledUsageHistoryResponse") or {}).get(
             "getBilledUsageHistoryRes"
