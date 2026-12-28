@@ -42,7 +42,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: APSConfigEntry) -> bool:
             )
 
     entry.async_on_unload(coordinator.async_add_listener(import_statistics))
-    import_statistics()
+    # This updates the listeners when it is done, which starts the first import.
+    entry.async_create_background_task(
+        hass, coordinator.async_load_optional(), f"{DOMAIN} optional data"
+    )
     return True
 
 

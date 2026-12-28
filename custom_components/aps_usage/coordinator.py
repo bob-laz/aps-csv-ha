@@ -32,6 +32,11 @@ def _update_failed(key: str, err: Exception) -> UpdateFailed:
     )
 
 
+async def _with_optional(optional: APSOptionalData, data: APSData) -> APSData:
+    values = await optional.async_update(data["usage"], data["financial"])
+    return {"usage": data["usage"], "financial": {**data["financial"], **values}}
+
+
 class APSDataCoordinator(DataUpdateCoordinator[APSData]):
     """Coordinator fetching both usage and financial data on a schedule."""
 
@@ -66,8 +71,10 @@ class APSDataCoordinator(DataUpdateCoordinator[APSData]):
                 "latest_usage_date": parse_date(usage.latest_date),
                 "rate_plan": next((plan for plan in rate_plans if plan), None),
             }
-            optional = await self.optional.async_update(usage, financial)
-            return {"usage": usage, "financial": {**financial, **optional}}
+            data: APSData = {"usage": usage, "financial": financial}
+            if self.data is None:
+                return data  # Setup calls async_load_optional once entities exist.
+            return await _with_optional(self.optional, data)
         except APSInvalidCredentials as err:
             # Stops polling, so a changed password is not retried until APS locks
             # the account, and asks the user for the new one.
@@ -80,3 +87,11 @@ class APSDataCoordinator(DataUpdateCoordinator[APSData]):
             raise _update_failed("cannot_connect", err) from err
         except Exception as err:
             raise _update_failed("unexpected_error", err) from err
+
+    async def async_load_optional(self) -> None:
+        """Add the optional data after setup, which should not wait for it."""
+        data = self.data
+        loaded = await _with_optional(self.optional, data)
+        if self.data is data:  # An update in the meantime has read newer data.
+            self.data = loaded
+            self.async_update_listeners()

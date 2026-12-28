@@ -1,5 +1,6 @@
 """Setup and password prompts in a real Home Assistant. All accounts are synthetic."""
 
+import asyncio
 import json
 import tempfile
 import unittest
@@ -20,6 +21,7 @@ from custom_components.aps_usage.api import (
     APSUsageAPI,
 )
 from custom_components.aps_usage.const import DOMAIN
+from custom_components.aps_usage.optional import APSOptionalData
 from custom_components.aps_usage.statistics import APSStatistics
 from tests.test_billing import usage_data
 
@@ -120,6 +122,46 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
 
     def prompts(self):
         return self.hass.config_entries.flow.async_progress_by_handler(DOMAIN)
+
+    async def test_setup_does_not_wait_for_optional_data(self):
+        for refresh_meanwhile in (False, True):
+            with self.subTest(refresh_meanwhile=refresh_meanwhile):
+                APSStatistics.async_update.reset_mock()
+                answers = [asyncio.Event(), asyncio.Event()]
+                replies = iter(zip(answers, (True, False), strict=True))
+
+                async def optional(*_, replies=replies):
+                    answered, outage = next(replies)
+                    await answered.wait()
+                    return {"power_outage": outage}
+
+                with patch.object(APSOptionalData, "async_update", new=optional):
+                    await self.submit()
+                    (entry,) = self.entries()
+                    self.assertIs(entry.state, config_entries.ConfigEntryState.LOADED)
+                    entity_id = next(
+                        e.entity_id
+                        for e in er.async_entries_for_config_entry(
+                            er.async_get(self.hass), entry.entry_id
+                        )
+                        if e.unique_id.endswith("_power_outage")
+                    )
+                    self.assertEqual(self.hass.states.get(entity_id).state, "unknown")
+                    APSStatistics.async_update.assert_not_called()
+
+                    if refresh_meanwhile:
+                        answers[1].set()
+                        await entry.runtime_data.async_refresh()
+                        self.assertEqual(self.hass.states.get(entity_id).state, "off")
+                    answers[0].set()
+                    await self.hass.async_block_till_done(wait_background_tasks=True)
+                    # An older answer must not replace what the refresh found.
+                    self.assertEqual(
+                        self.hass.states.get(entity_id).state,
+                        "off" if refresh_meanwhile else "on",
+                    )
+                    APSStatistics.async_update.assert_awaited_once()
+                await self.hass.config_entries.async_remove(entry.entry_id)
 
     async def test_setup_recovers_from_every_error(self):
         self.sign_in.side_effect = FAILURES[0][0]
