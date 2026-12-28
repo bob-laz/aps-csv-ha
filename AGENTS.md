@@ -33,10 +33,10 @@ uv downloads Python and both Home Assistant versions the first time. CI
 (`.github/workflows/validate.yml`) runs the same script, plus hassfest and HACS
 validation. Run every check before opening a pull request.
 
-Tool versions are in `pyproject.toml` and locked in `uv.lock`; never edit the lock by
-hand. To test against a newer Home Assistant, run `uv lock --upgrade-package
-homeassistant`. The oldest supported version is set in both `hacs.json` and the
-`ha-minimum` group; change them together.
+Versions are locked in `uv.lock`; never edit a lock file by hand. Dependabot opens pull
+requests for new versions of Home Assistant, ruff and the GitHub Actions. The oldest
+supported Home Assistant is set in both `hacs.json` and `tests/minimum/pyproject.toml`.
+Change them together, then run `uv lock --project tests/minimum`.
 
 ## Conventions
 

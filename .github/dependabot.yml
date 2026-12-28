@@ -1,0 +1,16 @@
+version: 2
+updates:
+  # Home Assistant and ruff. tests/minimum is left out on purpose: it holds the oldest
+  # supported Home Assistant.
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
