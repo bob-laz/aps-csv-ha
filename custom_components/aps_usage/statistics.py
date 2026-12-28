@@ -227,15 +227,15 @@ class APSStatistics:
         now = dt_util.utcnow()
         if self._history_due is None or now < self._history_due:
             return
+        if not service_start:
+            return  # Older usage could be someone else's.
         await self._wait_for_writes()
         statistic_id = self.statistic_id(usage.account_id, USAGE)
         stored = await self._rows(statistic_id, dt_util.utc_from_timestamp(0), None)
         if not stored:
             return
         first = dt_util.utc_from_timestamp(stored[0]["start"]).astimezone(ARIZONA)
-        start = usage.today - timedelta(days=STATS_HISTORY_DAYS)
-        if service_start:
-            start = max(start, service_start)
+        start = max(usage.today - timedelta(days=STATS_HISTORY_DAYS), service_start)
         if first.date() <= start:
             self._history_due = None
             return
