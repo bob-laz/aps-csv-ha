@@ -1,5 +1,6 @@
 """The diagnostics file must explain a problem without revealing the account."""
 
+import asyncio
 import json
 import unittest
 from datetime import UTC, datetime, timedelta
@@ -84,6 +85,7 @@ def make_entry():
         last_exception=None,
         last_update_success=False,
         async_update_listeners=MagicMock(),
+        reading=asyncio.Lock(),
     )
     return api, SimpleNamespace(runtime_data=coordinator, data=SECRETS)
 

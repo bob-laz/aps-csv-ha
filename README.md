@@ -430,7 +430,7 @@ and again about six hours after a failure. If charges so far, an outage or one o
 daily requests fails, only its own sensors are affected. Usage and billing still update.
 
 After a restart, usage and billing appear first. The past bills, comparisons, charges so
-far and outage sensors show unknown for a few more seconds, until APS has sent them.
+far and outage sensors show unknown until APS has answered, usually a few seconds later.
 
 ---
 
@@ -486,8 +486,8 @@ choose **Download diagnostics**. Attach the file when you report a problem. It a
 while the integration is in "Setup Retry".
 
 It shows which requests to APS worked and when, how recent the data is, and which values
-are missing. `getactiveincidents` normally shows result 400: that is how APS says there is
-no current outage.
+are missing. `getactiveincidents` normally shows result 400, because APS answers that way
+when there is no current outage. The file has only the status, not what APS wrote.
 
 The file leaves out your username, password, sign-in tokens, account and meter numbers,
 address, usage and amounts. Home Assistant adds its version, your time zone and a list of

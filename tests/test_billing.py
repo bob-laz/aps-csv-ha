@@ -1,5 +1,6 @@
 """Offline APS tests. All examples are synthetic."""
 
+import asyncio
 import base64
 import json
 import unittest
@@ -381,6 +382,7 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
             data=None,
             last_update_success=True,
             async_update_listeners=MagicMock(),
+            reading=asyncio.Lock(),
         )
         with patch("custom_components.aps_usage.api.datetime", wraps=datetime) as clock:
             clock.now.return_value = datetime(2027, 2, 25)
@@ -462,7 +464,11 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
                     self.assertRaises(expected),
                 ):
                     await APSDataCoordinator._async_update_data(
-                        SimpleNamespace(api=api, optional=APSOptionalData(api))
+                        SimpleNamespace(
+                            api=api,
+                            optional=APSOptionalData(api),
+                            reading=asyncio.Lock(),
+                        )
                     )
 
     async def test_no_data_and_unreadable_amounts_are_unknown(self):
