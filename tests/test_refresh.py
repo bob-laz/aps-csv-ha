@@ -34,19 +34,49 @@ ACCOUNT = {
         }
     }
 }
-HISTORY = {
-    "getBilledUsageHistoryResponse": {
-        "getBilledUsageHistoryRes": {
-            "bills": [
-                {"billCycleEndDate": (LAST_READ - timedelta(days=30)).isoformat()},
-                {"billCycleEndDate": LAST_READ.isoformat()},
-            ],
-            "ratePlanList": {
-                "ratePlans": [{"startDate": "2025-05-01"}, {"startDate": "2021-01-01"}]
-            },
+
+
+def dashboard(**parts):
+    """The account details for a token, with some parts replaced."""
+    return {
+        "getAccountDetailsDashboardResponse": {
+            "getAccountDetailsDashboardRes": {
+                "getBasicAccountDetails": {
+                    "isEnrolledInBudget": "N",
+                    "autoPayDetails": {"autoPayId": "SECRET"},
+                },
+                "getAccountFinancialDetails": {
+                    "currentBalance": "12.5",
+                    "newCharges": "3.25",
+                    "dueDt": "03-01-2027",
+                    "lastPayAmt": "80",
+                    "lastPayDt": "02-01-2027",
+                    "latestBillDetails": {
+                        "billDate": LAST_READ.isoformat(),
+                        "billTotalCurrentChargesAmount": "99.5",
+                    },
+                },
+                "getAccountSASPDetails": {
+                    "premiseDetailsList": [
+                        {
+                            "sASPDetails": [
+                                {"sAID": "old", "sPID": "p", "sAEndDate": "2020-01-01"},
+                                {
+                                    "sAID": "a",
+                                    "sPID": "p",
+                                    "sAEndDate": "",
+                                    "sAStartDate": "2021-01-01",
+                                    "billSegmentEndDate": LAST_READ.isoformat(),
+                                    "sARatePlanEffDate": "2025-05-01",
+                                },
+                            ]
+                        }
+                    ],
+                },
+                **parts,
+            }
         }
     }
-}
 
 
 def details(financial):
@@ -165,21 +195,22 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
     async def test_billing_after_a_refresh(self):
         api = expired_api()
         api._session.post.return_value = reply({"access_token": token(LATER)})
-        api._session.get.side_effect = [reply(ACCOUNT), reply(HISTORY)]
-        # What the last sign-in reported, which may have changed since
-        api._profile = {"autoPay": "N", "isEnrolledInBudget": "Y"}
+        api._session.get.side_effect = [reply(dashboard())]
         data = await api.get_financial_data()
         self.assertEqual(data["outstanding_balance"], "12.5")
         self.assertTrue(data["auto_pay"])
         self.assertFalse(data["budget_billing"])
         self.assertEqual(data["bill_segment_end_date"], LAST_READ)
         self.assertEqual(data["rate_plan_start"], date(2025, 5, 1))
-        first, second = (c.args[0] for c in api._session.get.call_args_list)
-        self.assertIn("GetAccountDetails?", first)
-        self.assertIn("getbilledusagehistory?", second)
-        self.assertIn("sa-id=a", second)
-        self.assertIn(f"start-date={TODAY - timedelta(days=120)}", second)
-        self.assertIn(f"end-date={TODAY}", second)
+        self.assertEqual(data["service_start"], date(2021, 1, 1))
+        self.assertEqual(data["bill_charges"], 99.5)
+        self.assertEqual(data["bill_date"], LAST_READ)
+        self.assertEqual(data["new_charges"], 3.25)
+        self.assertEqual(data["due_date"], "03-01-2027")
+        self.assertEqual(data["last_payment_amount"], "80")
+        self.assertEqual(data["last_payment_day"], date(2027, 2, 1))
+        (call,) = api._session.get.call_args_list
+        self.assertIn("GetAccountDetailsDashboard?accountId=SECRET&", call.args[0])
         api.authenticate.assert_not_awaited()
 
     async def test_billing_falls_back_to_signing_in(self):
@@ -187,7 +218,11 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
             reply({}),
             reply({}, 403),
             reply([]),
-            reply(details("unexpected")),
+            reply(dashboard(getAccountFinancialDetails="unexpected")),
+            reply(dashboard(getAccountFinancialDetails=None)),
+            reply(dashboard(getAccountSASPDetails="unexpected")),
+            reply(dashboard(getAccountSASPDetails={"premiseDetailsList": ["x"]})),
+            reply(dashboard(getAccountSASPDetails={"premiseDetailsList": 1})),
             TimeoutError(),
         ):
             with self.subTest(answer=answer):
@@ -219,12 +254,13 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
     async def test_billing_for_another_account_is_not_used(self):
         api = expired_api()
         api._session.post.return_value = reply({"access_token": token(LATER)})
-        answer = reply(details({"currentBalance": "99"}))
+        billing = dashboard(getAccountFinancialDetails={"currentBalance": "99"})
+        answer = reply(billing)
 
         async def account_changes(*_, **__):
             api._account_id = "other"
             api._web_session = True
-            return details({"currentBalance": "99"})
+            return billing
 
         answer.__aenter__.return_value.json.side_effect = account_changes
         api._session.get.side_effect = [answer, web_session(AccountID="other")]
@@ -233,48 +269,38 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["account_id"], "other")
         api.authenticate.assert_not_awaited()
 
-    async def test_malformed_history_signs_in(self):
-        def history(**parts):
-            return {
-                "getBilledUsageHistoryResponse": {"getBilledUsageHistoryRes": parts}
-            }
+    async def test_auto_pay_and_budget_billing(self):
+        def basic(**fields):
+            return {"getBasicAccountDetails": fields}
 
-        for answer in (
-            {},
-            {"getBilledUsageHistoryResponse": "x"},
-            history(ratePlanList="x"),
-            history(bills=["x"]),
-            history(bills=1),
+        for parts, auto_pay, budget in (
+            (basic(autoPayDetails={"autoPayId": "x"}, isEnrolledInBudget="Y"), 1, 1),
+            (basic(autoPayDetails={"autoPayId": ""}, isEnrolledInBudget="N"), 0, 0),
+            (basic(autoPayDetails={}, isEnrolledInBudget=""), None, None),
+            (basic(), None, None),
+            (basic(autoPayDetails="x"), None, None),
+            ({"getBasicAccountDetails": None}, None, None),
         ):
-            with self.subTest(answer=answer):
+            with self.subTest(parts=parts):
                 api = expired_api()
                 api._session.post.return_value = reply({"access_token": token(LATER)})
-                api._session.get.side_effect = [
-                    reply(ACCOUNT),
-                    reply(answer),
-                    web_session(),
-                ]
-                await api.get_financial_data()
-                api.authenticate.assert_awaited_once()
+                api._session.get.side_effect = [reply(dashboard(**parts))]
+                # What the last sign-in reported may no longer be true.
+                api._profile = {"autoPay": "N", "isEnrolledInBudget": "Y"}
+                data = await api.get_financial_data()
+                self.assertEqual(data["auto_pay"], auto_pay)
+                self.assertEqual(data["budget_billing"], budget)
 
-    async def test_account_change_during_history_is_discarded(self):
+    async def test_missing_balance_is_not_taken_from_the_last_sign_in(self):
         api = expired_api()
         api._session.post.return_value = reply({"access_token": token(LATER)})
-        answer = reply(HISTORY)
-
-        async def account_changes(*_, **__):
-            api._account_id = "other"
-            api._web_session = True
-            return json.loads(json.dumps(HISTORY))
-
-        answer.__aenter__.return_value.json.side_effect = account_changes
+        api._profile = {"OutstandingBillAmount": "77", "DueDate": "01-01-2027"}
         api._session.get.side_effect = [
-            reply(details({"currentBalance": "99"})),
-            answer,
-            web_session(AccountID="other"),
+            reply(dashboard(getAccountFinancialDetails={"lastPayAmt": "1"}))
         ]
         data = await api.get_financial_data()
-        self.assertEqual(data["outstanding_balance"], "12.5")
+        self.assertIsNone(data["outstanding_balance"])
+        self.assertIsNone(data["due_date"])
 
     async def test_simultaneous_requests_refresh_once(self):
         api = expired_api()
@@ -310,8 +336,8 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
     async def test_no_bill_yet_is_not_an_error(self):
         api = expired_api()
         api._session.post.return_value = reply({"access_token": token(LATER)})
-        empty = {"getBilledUsageHistoryResponse": {"getBilledUsageHistoryRes": {}}}
-        api._session.get.side_effect = [reply(ACCOUNT), reply(empty)]
+        new = {"premiseDetailsList": [{"sASPDetails": [{"sAID": "a", "sPID": "p"}]}]}
+        api._session.get.side_effect = [reply(dashboard(getAccountSASPDetails=new))]
         data = await api.get_financial_data()
         self.assertIsNone(data["bill_segment_end_date"])
         api.authenticate.assert_not_awaited()
@@ -319,10 +345,7 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
     async def test_no_service_agreement_signs_in(self):
         api = expired_api()
         api._session.post.return_value = reply({"access_token": token(LATER)})
-        none = json.loads(json.dumps(ACCOUNT))
-        none["getAccountDetailsResponse"]["getAccountDetailsRes"][
-            "getSASPListByAccountID"
-        ] = {"premiseDetailsList": []}
+        none = dashboard(getAccountSASPDetails={"premiseDetailsList": []})
         api._session.get.side_effect = [reply(none), web_session()]
         await api.get_financial_data()
         api.authenticate.assert_awaited_once()
@@ -331,10 +354,55 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
         api = expired_api()
         api._sa_id = "old"
         api._session.post.return_value = reply({"access_token": token(LATER)})
-        api._session.get.side_effect = [reply(ACCOUNT), reply(HISTORY)]
+        api._session.get.side_effect = [reply(dashboard())]
         data = await api.get_financial_data()
         self.assertEqual(api._sa_id, "a")
         self.assertEqual(data["rate_plan_start"], date(2025, 5, 1))
+
+    async def test_timeout_asks_once_for_half_the_days(self):
+        def requested(api):
+            return [
+                call.args[0].partition("startDate=")[2][:10]
+                for call in api._session.get.call_args_list
+            ]
+
+        def ago(days):
+            return (TODAY - timedelta(days=days)).isoformat()
+
+        def signed_in():
+            api = expired_api()
+            api._token_expiry = datetime(2100, 1, 1, tzinfo=UTC)
+            return api
+
+        api = signed_in()
+        api._session.get.side_effect = [reply("{not json", 408), reply({"series": []})]
+        usage = await api.get_daily_usage(60)
+        self.assertEqual(requested(api), [ago(60), ago(30)])
+        self.assertEqual(usage.shortened_to, TODAY - timedelta(days=30))
+        api.authenticate.assert_not_awaited()
+
+        api = signed_in()
+        api._session.get.side_effect = [
+            reply({}, 401),
+            reply("", 408),
+            reply({"series": []}),
+        ]
+        api.authenticate.reset_mock()
+        data = await api.get_daily_usage(60)
+        self.assertEqual(data.shortened_to, data.today - timedelta(days=30))
+        api.authenticate.assert_awaited_once()
+        api.authenticate.reset_mock()
+
+        api._session.get.side_effect = [reply("", 408), reply("", 408)]
+        with self.assertRaises(APSApiError):
+            await api.get_daily_usage(60)
+        api.authenticate.assert_not_awaited()
+
+        api = signed_in()
+        api._session.get.side_effect = [reply({"series": []})]
+        usage = await api.get_daily_usage(400)
+        self.assertEqual(requested(api), [ago(180)])
+        self.assertIsNone(usage.shortened_to)
 
     async def test_malformed_web_billing_is_a_clear_error(self):
         api = expired_api()

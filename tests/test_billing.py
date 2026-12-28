@@ -271,6 +271,27 @@ class BillingTests(unittest.TestCase):
         self.assertEqual(usage.period_kwh(30), 300)
         self.assertIsNone(APSUsageData(rows[:2], [], *[""] * 5, TODAY).period_kwh(30))
 
+    def test_shortened_history_is_not_a_total(self):
+        first = TODAY - timedelta(days=30)
+        rows = [
+            {
+                "date": (first + timedelta(days=n)).isoformat(),
+                "totalUsage": 10,
+                "onPeakDemand": 2,
+            }
+            for n in range(30)
+        ]
+        usage = APSUsageData(rows, [], *[""] * 5, TODAY, first)
+        self.assertEqual(usage.period_kwh(30), 300)
+        usage.cycle_start = first
+        self.assertEqual(usage.current_cycle_kwh, 300)
+        usage.cycle_start = first - timedelta(days=1)
+        self.assertIsNone(usage.current_cycle_kwh)
+        self.assertEqual(usage.cycle_peak(), {})
+        rows[-1]["totalUsage"] = ""  # so the 30 days begin before the first one
+        self.assertIsNone(usage.period_kwh(30))
+        self.assertEqual(usage.yesterday_value("onPeakDemand"), 2)
+
     def test_end_of_year_and_revision(self):
         rows = [
             {"date": "2028-01-02", "totalUsage": "1.1", "onPeakDemand": "1.2"},

@@ -168,6 +168,8 @@ class APSStatistics:
         last = await self._last_day(usage.account_id)
         if last is None:
             self._history_due = dt_util.utcnow()  # new, or deleted by the user
+        elif usage.shortened_to and last < usage.shortened_to - timedelta(days=1):
+            return  # Wait for the days in between, or they would never be added.
         recheck_from = newest - timedelta(days=STATS_RECHECK_DAYS - 1)
         backfill_from = newest - timedelta(days=STATS_BACKFILL_DAYS - 1)
         pending = [

@@ -10,6 +10,9 @@ UPDATE_INTERVAL_SECONDS = 3600
 # Days of daily usage history to fetch (60 gives ~2 billing cycles)
 DAYS_OF_HISTORY = 60
 
+# APS times out on long ranges, so never ask for more days of daily usage than this
+MAX_DAYS_PER_REQUEST = 180
+
 # Hourly statistics: days to import the first time, recent days to read again when
 # APS revises them, and the pause between requests (one request per day of usage).
 STATS_BACKFILL_DAYS = 30
