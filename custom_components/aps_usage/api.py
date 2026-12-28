@@ -260,12 +260,16 @@ class APSUsageData:
 
     @property
     def latest_date(self) -> str | None:
-        """Most recent day with reported usage, including zero."""
+        """Most recent complete day with reported usage, including zero.
+
+        Never today: its row holds only the hours posted so far, although APS does
+        not mark them as incomplete.
+        """
         return max(
             (
                 day.isoformat()
                 for day, row in self.days.items()
-                if day <= self.today and self.total(row) is not None
+                if day < self.today and self.total(row) is not None
             ),
             default=None,
         )

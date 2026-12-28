@@ -223,7 +223,7 @@ All energy sensors carry these extra attributes:
 |-----------|---------|-------------|
 | `account_id` | `1234567890` | APS account number |
 | `premise_address` | `123 E EXAMPLE ST...` | Service address |
-| `latest_data_date` | `2026-05-13` | Date of most recent data |
+| `latest_data_date` | `2026-05-13` | Last complete day with usage, never today |
 | `bill_cycle_start` | `2026-04-09` | Start of current billing cycle |
 
 `sensor.aps_usage_current_cycle_usage` also includes:

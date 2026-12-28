@@ -243,6 +243,19 @@ class BillingTests(unittest.TestCase):
         self.assertIsNone(parse_date(False))
         self.assertIsNone(number(True))
 
+    def test_latest_date_is_never_today(self):
+        # APS says nothing is missing from a day that has only begun.
+        rows = [
+            {"date": "2027-02-23", "totalUsage": 8},
+            {"date": "2027-02-24", "totalUsage": 1, "hasMissingData": "false"},
+        ]
+        usage = APSUsageData(rows, [], *[""] * 5, today=TODAY)
+        self.assertEqual(usage.latest_date, "2027-02-23")
+        usage.today = date(2027, 2, 25)
+        self.assertEqual(usage.latest_date, "2027-02-24")
+        usage.today = date(2027, 2, 23)
+        self.assertIsNone(usage.latest_date)
+
     def test_end_of_year_and_revision(self):
         rows = [
             {"date": "2028-01-02", "totalUsage": "1.1", "onPeakDemand": "1.2"},
