@@ -388,3 +388,5 @@ The hourly import builds on work by
 ## Disclaimer
 
 This integration is not affiliated with, endorsed by, or supported by Arizona Public Service Company (APS). It uses undocumented private APIs that APS may change at any time. Use at your own risk.
+
+The APS name and logo are trademarks of their owner. They are used only to identify the service, and the MIT License does not cover them.
