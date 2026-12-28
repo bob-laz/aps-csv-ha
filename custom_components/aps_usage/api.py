@@ -49,6 +49,16 @@ RENEW_URL = f"{SITECORE_BASE}/api/sitecore/sitecorereactapi/GenerateRefreshToken
 # Stop using a token this long before it expires.
 TOKEN_MARGIN = timedelta(minutes=5)
 
+# APS leaves estimated hours out of these and sends them as "<field>Estimated".
+# Its website adds the two together.
+USAGE_FIELDS = (
+    "totalUsage",
+    "onPeakUsage",
+    "offPeakUsage",
+    "superOffPeakUsage",
+    "overnightKWHUsageReading",
+)
+
 # Periods and demand that only exist on days with on-peak hours.
 WEEKDAY_FIELDS = (
     "onPeakUsage",
@@ -143,26 +153,36 @@ class APSUsageData:
         """Never borrow a different day's reading if APS omits a period."""
         return self.days.get(self.today - timedelta(days=1), {})
 
+    @staticmethod
+    def reading(row: dict, field: str) -> float | None:
+        """Return a daily value. Usage includes the hours APS estimated."""
+        value = number(row.get(field))
+        if field in USAGE_FIELDS:
+            estimate = number(row.get(f"{field}Estimated"))
+            if estimate is not None:
+                return round((value or 0.0) + estimate, 2)
+        return value
+
     def yesterday_value(self, field: str) -> float | None:
         """Return a reading, or zero for a period an off-peak day does not have.
 
         Blank stays unknown when APS has posted no usage for the day, and when no day
         has the field, because the plan may not have that period or charge.
         """
-        value = number(self.yesterday.get(field))
+        value = self.reading(self.yesterday, field)
         if (
             value is None
             and field in WEEKDAY_FIELDS
             and self.yesterday_kwh is not None
             and is_off_peak_day(self.today - timedelta(days=1))
-            and any(number(row.get(field)) is not None for row in self.series)
+            and any(self.reading(row, field) is not None for row in self.series)
         ):
             return 0.0
         return value
 
     @staticmethod
     def total(row: dict) -> float | None:
-        value = number(row.get("totalUsage"))
+        value = APSUsageData.reading(row, "totalUsage")
         return value if value is not None else number(row.get("totalDailyUsage"))
 
     @property

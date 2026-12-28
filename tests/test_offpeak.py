@@ -91,6 +91,31 @@ class OffPeakTests(unittest.TestCase):
             usage(sunday, blank, WEEKDAY).yesterday_value("energyChargeAmt")
         )
 
+    def test_usage_includes_estimated_hours(self):
+        day = date(2026, 12, 22)
+        row = {
+            "totalUsage": "52.80",
+            "totalUsageEstimated": "10.77",
+            "offPeakUsage": "50.80",
+            "offPeakUsageEstimated": "8.02",
+            "onPeakUsage": "",
+            "onPeakUsageEstimated": "2.75",
+            "superOffPeakUsage": "2",
+            "superOffPeakUsageEstimated": "",
+            "energyChargeAmt": "4",
+            "energyChargeAmtEstimated": "1",
+        }
+        data = usage(day, row, {"date": "2026-12-21", "totalUsage": 10})
+        data.cycle_start = date(2026, 12, 21)
+        self.assertEqual(data.yesterday_kwh, 63.57)
+        self.assertEqual(data.current_cycle_kwh, 73.57)
+        self.assertEqual(data.period_kwh(30), 73.57)
+        self.assertEqual(data.off_peak_kwh_yesterday, 58.82)
+        self.assertEqual(data.on_peak_kwh_yesterday, 2.75)
+        self.assertEqual(data.yesterday_value("superOffPeakUsage"), 2)
+        self.assertEqual(data.yesterday_value("energyChargeAmt"), 4)
+        self.assertEqual(data.yesterday_value("totalUsageEstimated"), 10.77)
+
     def test_off_peak_day_does_not_enter_cycle_peak(self):
         data = usage(date(2026, 12, 27), {"totalUsage": 28})
         data.cycle_start = date(2026, 12, 27)

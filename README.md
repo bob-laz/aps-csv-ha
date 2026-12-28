@@ -48,6 +48,7 @@ entities use the same coordinator and existing API responses.
   services.
 - **Current cycle usage** includes reported daily usage from the
   confirmed boundary date onward. This is an estimate at daily resolution.
+  All usage totals include the hours APS estimated, as the APS website does.
   The precise meter-read hour and a pending bill can affect reconciliation.
   A missing boundary or a boundary before the available history produces
   `unknown`. The chart's `billCycleDates` may include unrelated dates.
