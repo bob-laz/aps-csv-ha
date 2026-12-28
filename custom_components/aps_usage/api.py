@@ -83,8 +83,8 @@ HOURLY_RANGE_TIMEOUT_SECONDS = 150
 # Demand peak of the billing cycle that contains a date. Also a read.
 PEAK_DEMAND_URL = "https://mobi.aps.com/ccb-billing/v1/getbilledpeakdemandsbydates"
 # The account details in GetAllUserDetails, for a token instead of a web session
-ACCOUNT_DETAILS_URL = (
-    "https://mobi.aps.com/customeraccountservices/v1/GetAccountDetails"
+ACCOUNT_DASHBOARD_URL = (
+    "https://mobi.aps.com/customeraccountservices/v1/GetAccountDetailsDashboard"
 )
 BILL_HISTORY_URL = (
     "https://mobi.aps.com/customerhistoryservices/v1/getbilledusagehistory"
@@ -97,8 +97,6 @@ OUTAGE_URL = "https://mobi.aps.com/customerworkmgmtadmsservices/v1/getactiveinci
 PAST_OUTAGES_URL = (
     "https://mobi.aps.com/customerworkmgmtadmsservices/v1/getarchivedincidents"
 )
-# Long enough to include the last bill, even if one is late
-BILL_HISTORY_DAYS = 120
 
 # Requests that the usage and billing sensors do not depend on
 OPTIONAL_TIMEOUT_SECONDS = 30
@@ -139,14 +137,8 @@ def _section(data: dict[str, Any], key: str) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _latest(rows: list[dict[str, Any]], field: str) -> str | None:
-    """Return the latest date in a field, as an ISO date."""
-    dates = [day for row in rows if (day := parse_date(row.get(field)))]
-    return max(dates).isoformat() if dates else None
-
-
 def _account(data: Any) -> dict[str, Any]:
-    """Unwrap the account details both endpoints return."""
+    """Unwrap the website's account details."""
     for key in ("getAccountDetailsResponse", "getAccountDetailsRes"):
         data = data.get(key) if isinstance(data, dict) else None
     return data if isinstance(data, dict) else {}
@@ -712,7 +704,15 @@ class APSUsageAPI:
     async def get_bill_usage(self, start: date, end: date) -> list[Any]:
         """Fetch the usage of past bills."""
         status, data = await self._read(
-            BILL_HISTORY_URL, params=self._bill_history_params(start, end)
+            BILL_HISTORY_URL,
+            params={
+                "css-user": CSS_USER,
+                "user-name": self._username,
+                "account-id": self._account_id or "",
+                "start-date": start.isoformat(),
+                "end-date": end.isoformat(),
+                "sa-id": self._sa_id or "",
+            },
         )
         return _rows(
             _unwrap(
@@ -799,16 +799,6 @@ class APSUsageAPI:
                 "sAStartDateTime": f"{start.isoformat()}T00:00:00-07:00",
             },
         )
-
-    def _bill_history_params(self, start: date, end: date) -> dict[str, str]:
-        return {
-            "css-user": CSS_USER,
-            "user-name": self._username,
-            "account-id": self._account_id or "",
-            "start-date": start.isoformat(),
-            "end-date": end.isoformat(),
-            "sa-id": self._sa_id or "",
-        }
 
     async def _get_usage(self, url: str, **dates: str) -> dict[str, Any]:
         """Query a usage endpoint for the active service."""
@@ -935,7 +925,8 @@ class APSUsageAPI:
                         await self.authenticate()
         if account is None:
             account = await self._account_from_session()
-        profile = self._profile
+        # The profile is only as recent as the last sign-in.
+        profile = self._profile if self._web_session else {}
         fin = account.get("getAccountFinancialDetails") or {}
         billing = billing_details(
             account.get("getSASPListByAccountID") or {},
@@ -946,7 +937,7 @@ class APSUsageAPI:
         return {
             **billing,
             "last_payment_day": parse_date(fin.get("lastPayDt")),
-            "account_id": profile.get("AccountID", ""),
+            "account_id": self._account_id or "",
             "outstanding_balance": fin.get(
                 "currentBalance", profile.get("OutstandingBillAmount")
             ),
@@ -969,57 +960,48 @@ class APSUsageAPI:
         }
 
     async def _account_from_token(self) -> dict[str, Any]:
-        """Read account details from mobi.aps.com, which needs no web session."""
+        """Read account details from mobi.aps.com, which needs no web session.
+
+        Returns them with the names that the website uses.
+        """
         requested = self._account_id
         data = await self._get(
-            ACCOUNT_DETAILS_URL,
-            {
-                "source": CSS_USER,
-                "account-id": requested or "",
-                "search-type": "APS_DASHBOARD",
-            },
+            ACCOUNT_DASHBOARD_URL,
+            {"accountId": requested or "", "cssUser": CSS_USER},
         )
-        account = _account(data)
+        account = _section(
+            _section(data, "getAccountDetailsDashboardResponse"),
+            "getAccountDetailsDashboardRes",
+        )
         _LOGGER.debug("APS: Account fields=%s", sorted(account or data))
-        for part in ("getAccountFinancialDetails", "getSASPListByAccountID"):
-            if not account.get(part):
-                raise APSApiError(f"{part} missing")
-        if not isinstance(account["getAccountFinancialDetails"], dict):
-            raise APSApiError("getAccountFinancialDetails is not an object")
-        if self._account_id == requested:
-            await self._add_service_dates(account["getSASPListByAccountID"])
-        # Either request can sign in again.
+        financial = _section(account, "getAccountFinancialDetails")
+        services = _section(account, "getAccountSASPDetails")
+        if not financial or not services:
+            raise APSApiError("balance or service agreements missing")
+        # The request can sign in again.
         if self._account_id != requested:
             raise APSApiError("APS account changed while reading billing")
-        return account
-
-    async def _add_service_dates(self, service_list: dict[str, Any]) -> None:
-        """Add the two dates that only the website's service list includes."""
-        premises = service_list.get("premiseDetailsList") or []
         # A sign-in is no longer needed to notice a new service agreement.
-        self._select_service(premises)
+        self._select_service(services.get("premiseDetailsList") or [])
         if not self._sa_id:
             raise APSApiError("no service agreement")
-        today = datetime.now(ARIZONA).date()
-        data = await self._get(
-            BILL_HISTORY_URL,
-            self._bill_history_params(today - timedelta(days=BILL_HISTORY_DAYS), today),
-        )
-        history = (data.get("getBilledUsageHistoryResponse") or {}).get(
-            "getBilledUsageHistoryRes"
-        )
-        if not isinstance(history, dict):
-            raise APSApiError("getBilledUsageHistoryRes missing")
-        bills = history.get("bills") or []
-        plans = (history.get("ratePlanList") or {}).get("ratePlans") or []
-        dates = {
-            "billSegmentEndDate": _latest(bills, "billCycleEndDate"),
-            "sARatePlanEffDate": _latest(plans, "startDate"),
+        basic = _section(account, "getBasicAccountDetails")
+        # There is no flag for AutoPay, only the ID of the enrollment.
+        auto_pay = _section(basic, "autoPayDetails").get("autoPayId")
+        return {
+            "getAccountFinancialDetails": financial,
+            # The website keeps the last bill beside the service agreements.
+            "getSASPListByAccountID": {
+                **services,
+                "latestBillDetails": financial.get("latestBillDetails"),
+            },
+            "getAutoPayDetails": {
+                "autoPay": None if auto_pay is None else bool(str(auto_pay).strip())
+            },
+            "checkAccountOnBudget": {
+                "isEnrolledInBudget": basic.get("isEnrolledInBudget")
+            },
         }
-        for premise in premises:
-            for service in premise.get("sASPDetails") or []:
-                if service.get("sAID") == self._sa_id:
-                    service.update({k: v for k, v in dates.items() if v})
 
     async def _account_from_session(self) -> dict[str, Any]:
         """Read profile and account details with the aps.com session."""

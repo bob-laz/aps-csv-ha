@@ -398,7 +398,7 @@ This integration was reverse-engineered from the APS website (`aps.com`) and the
 - Hourly readings come from `gethourlyusagecharges` on the same host, which takes a single `date`. Older ones come from `customeraccountservices/v1/getsimpleusagedata`, one request for up to 365 days of total usage.
 
 ### Financial Data
-- Extracted from the `GetAllUserDetails` response, or from `customeraccountservices/v1/GetAccountDetails` on `mobi.aps.com` after a token refresh — `getAccountFinancialDetails` contains `currentBalance`, `dueDt`, `lastPayAmt`, `lastPayDt`, and `newCharges`.
+- Extracted from the `GetAllUserDetails` response, or from `customeraccountservices/v1/GetAccountDetailsDashboard` on `mobi.aps.com` after a token refresh. In both, `getAccountFinancialDetails` contains `currentBalance`, `dueDt`, `lastPayAmt`, `lastPayDt`, and `newCharges`.
 
 ---
 
