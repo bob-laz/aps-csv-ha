@@ -45,7 +45,7 @@ Change them together, then run `uv lock --project tests/minimum`.
 ## Conventions
 
 - Add a test for each behavior change. Tests use made-up data and never contact APS.
-- Every entity extends `APSEntity`, so it belongs to the one APS Usage device. Unique IDs
+- Every entity extends `APSEntity`, so it belongs to its APS account's device. Unique IDs
   are `{account_key}_{key}`, where `account_key` is a hash of the APS account ID, so adding
   an account again restores its entities. Changing a key orphans the user's entity and
   its history.
@@ -108,7 +108,7 @@ Focus on problems a user would notice. Ruff already covers style. Flag:
 
 - Credentials, tokens or account details reaching logs, exceptions, entity attributes,
   statistic names, tests or docs. The existing `account_id` and `premise_address`
-  attributes are known.
+  attributes are known, and so is the username in the names of a second or later account.
 - Sign-in, tokens or passwords sent anywhere except APS's own services over HTTPS.
 - Changes that could cause repeated sign-ins or many more requests to APS.
 - Missing or malformed APS fields that raise an error or turn into a wrong zero.

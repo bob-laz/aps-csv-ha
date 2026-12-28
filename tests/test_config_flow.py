@@ -209,15 +209,24 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entry.unique_id, "account-1")
 
     async def test_second_account_gets_its_own_names(self):
-        await self.submit()
-        self.account = "account-2"
-        await self.submit(username="other@example.com")
-        self.assertEqual(len(self.entries()), 2)
+        accounts = (
+            ("example", "APS Usage", None),
+            ("other@one.example", "APS Usage other", "other"),
+            ("other@two.example", "APS Usage other@two.example", "other@two.example"),
+        )
+        with patch(
+            f"custom_components.{DOMAIN}.APSStatistics", wraps=APSStatistics
+        ) as statistics:
+            for number, (username, _, _) in enumerate(accounts):
+                self.account = f"account-{number}"
+                await self.submit(username=username)
+        self.assertEqual(
+            [call.args[2] for call in statistics.call_args_list],
+            [label for _, _, label in accounts],
+        )
         devices = dr.async_get(self.hass)
         entities = er.async_get(self.hass)
-        for entry, name in zip(
-            self.entries(), ("APS Usage", "APS Usage other"), strict=True
-        ):
+        for entry, (_, name, _) in zip(self.entries(), accounts, strict=True):
             self.assertIs(entry.state, ConfigEntryState.LOADED)
             [device] = dr.async_entries_for_config_entry(devices, entry.entry_id)
             self.assertEqual(device.name, name)

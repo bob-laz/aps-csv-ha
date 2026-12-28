@@ -68,8 +68,10 @@ class APSUsageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 await self.async_set_unique_id(account_id)
                 self._abort_if_unique_id_configured()
                 data = dict(user_input)
-                if self._async_current_entries():
-                    data[CONF_LABEL] = username.partition("@")[0]
+                if others := self._async_current_entries():
+                    label = username.partition("@")[0]
+                    taken = {e.data[CONF_USERNAME].partition("@")[0] for e in others}
+                    data[CONF_LABEL] = username if label in taken else label
                 return self.async_create_entry(title=username, data=data)
             errors["base"] = error
 
