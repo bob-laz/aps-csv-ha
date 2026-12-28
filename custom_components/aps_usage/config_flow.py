@@ -13,7 +13,7 @@ from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 from .api import APSAuthError, APSInvalidCredentials, APSUsageAPI
-from .const import DOMAIN
+from .const import CONF_LABEL, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -67,7 +67,10 @@ class APSUsageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if not error:
                 await self.async_set_unique_id(account_id)
                 self._abort_if_unique_id_configured()
-                return self.async_create_entry(title=username, data=user_input)
+                data = dict(user_input)
+                if self._async_current_entries():
+                    data[CONF_LABEL] = username.partition("@")[0]
+                return self.async_create_entry(title=username, data=data)
             errors["base"] = error
 
         return self.async_show_form(

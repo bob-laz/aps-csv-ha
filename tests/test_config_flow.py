@@ -3,13 +3,17 @@
 import json
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 from homeassistant import bootstrap, config_entries, core, loader, setup
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.recorder import async_initialize_recorder
+from homeassistant.util import slugify
 
 from custom_components.aps_usage.api import (
     APSAuthError,
@@ -147,9 +151,6 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result["type"], "abort")
                 self.assertEqual(result["reason"], "already_configured")
         self.assertEqual(len(self.entries()), 1)
-        self.account = "account-2"
-        result = await self.submit(username="other")
-        self.assertEqual(result["type"], "create_entry")
 
     async def test_rejected_password_stops_polling_and_asks(self):
         await self.submit()
@@ -206,3 +207,34 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["reason"], "wrong_account")
         self.assertEqual(entry.data, LOGIN)
         self.assertEqual(entry.unique_id, "account-1")
+
+    async def test_second_account_gets_its_own_names(self):
+        await self.submit()
+        self.account = "account-2"
+        await self.submit(username="other@example.com")
+        self.assertEqual(len(self.entries()), 2)
+        devices = dr.async_get(self.hass)
+        entities = er.async_get(self.hass)
+        for entry, name in zip(
+            self.entries(), ("APS Usage", "APS Usage other"), strict=True
+        ):
+            self.assertIs(entry.state, ConfigEntryState.LOADED)
+            [device] = dr.async_entries_for_config_entry(devices, entry.entry_id)
+            self.assertEqual(device.name, name)
+            for entity in er.async_entries_for_config_entry(entities, entry.entry_id):
+                self.assertEqual(entity.device_id, device.id)
+                expected = slugify(f"{name} {entity.original_name}")
+                self.assertEqual(entity.entity_id, f"{entity.domain}.{expected}")
+
+    async def test_second_account_gets_its_own_statistic_names(self):
+        for label, expected in (
+            (None, "APS hourly usage"),
+            ("other", "APS hourly usage (other)"),
+        ):
+            stats = APSStatistics(self.hass, MagicMock(), label)
+            stats._sum_before = AsyncMock(return_value=(0.0, True))
+            with patch(
+                f"custom_components.{DOMAIN}.statistics.async_add_external_statistics"
+            ) as add:
+                await stats._write("account", {date(2027, 2, 1): {}})
+            self.assertEqual(add.call_args_list[0].args[1]["name"], expected)

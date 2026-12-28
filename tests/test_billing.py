@@ -298,7 +298,7 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
             coordinator.data = await APSDataCoordinator._async_update_data(coordinator)
         api.get_daily_usage.assert_awaited_once()
         api._session.get.assert_called_once()
-        entry = SimpleNamespace(entry_id="demo", runtime_data=coordinator)
+        entry = SimpleNamespace(entry_id="demo", data={}, runtime_data=coordinator)
         sensors = []
 
         def add(entities, **kwargs):
@@ -370,7 +370,7 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
             coordinator = SimpleNamespace(
                 data={"usage": usage_data(), "financial": {}}, last_update_success=True
             )
-            entry = SimpleNamespace(entry_id=key, runtime_data=coordinator)
+            entry = SimpleNamespace(entry_id=key, data={}, runtime_data=coordinator)
 
             def add(batch, collected=entities, **kwargs):
                 collected.extend(batch)
