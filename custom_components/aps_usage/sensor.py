@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -313,6 +313,11 @@ DETAILS = (
     day("late_payment_charge_date", "Late fee date"),
     day("cycle_peak_date", "Current cycle peak date"),
     APSDescription(
+        key="cycle_peak_time",
+        name="Current cycle peak time",
+        device_class=SensorDeviceClass.TIMESTAMP,
+    ),
+    APSDescription(
         key="billing_days",
         name="Last bill length",
         native_unit_of_measurement="d",
@@ -400,7 +405,7 @@ class APSDetailSensor(APSEntity, SensorEntity):
         self.entity_description = description
 
     @property
-    def native_value(self) -> str | date | float | None:
+    def native_value(self) -> str | date | datetime | float | None:
         data = self.coordinator.data
         description = self.entity_description
         if description.daily_field:

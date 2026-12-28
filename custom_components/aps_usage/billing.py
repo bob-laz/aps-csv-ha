@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -12,6 +13,8 @@ ARIZONA = ZoneInfo("America/Phoenix")
 # Bills can be issued some days after the meter read. A bill much newer than the
 # posted read means APS has not posted that cycle's read yet.
 MAX_ISSUE_DELAY = timedelta(days=14)
+
+_TIME = re.compile(r"\b(\d{1,2}):(\d{2})(?::\d{2})?\s*([AP]M)?", re.IGNORECASE)
 
 
 def parse_date(value: Any) -> date | None:
@@ -23,6 +26,19 @@ def parse_date(value: Any) -> date | None:
             except ValueError:
                 continue
     return None
+
+
+def minute_of_day(label: object) -> int | None:
+    """Minutes after midnight for a label such as "01:00 AM" or "13:15"."""
+    match = _TIME.search(str(label or ""))
+    if not match:
+        return None
+    hour, minute = int(match[1]), int(match[2])
+    if match[3]:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + (12 if match[3].upper() == "PM" else 0)
+    return hour * 60 + minute if hour < 24 and minute < 60 else None
 
 
 def number(value: Any) -> float | None:

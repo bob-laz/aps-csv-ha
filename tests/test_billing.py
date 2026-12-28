@@ -26,6 +26,7 @@ from custom_components.aps_usage.billing import (
 )
 from custom_components.aps_usage.const import DOMAIN
 from custom_components.aps_usage.coordinator import APSDataCoordinator
+from custom_components.aps_usage.optional import APSOptionalData
 
 TODAY = date(2027, 2, 24)
 
@@ -324,7 +325,9 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
         response.raise_for_status = MagicMock()
         response.status = 200
         response.text = AsyncMock(return_value=json.dumps(payload))
-        coordinator = SimpleNamespace(api=api, last_update_success=True)
+        coordinator = SimpleNamespace(
+            api=api, optional=APSOptionalData(api), last_update_success=True
+        )
         with patch("custom_components.aps_usage.api.datetime", wraps=datetime) as clock:
             clock.now.return_value = datetime(2027, 2, 25)
             coordinator.data = await APSDataCoordinator._async_update_data(coordinator)

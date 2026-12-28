@@ -64,6 +64,9 @@ entities use the same coordinator and existing API responses.
   that boundary. The charge comes from the same row. Ties use the first date.
   These figures can lag live meter readings. A posted date change automatically
   recalculates the cycle from the fetched daily history.
+- **Current cycle peak time** is the start of the hour of that peak. APS reports it
+  separately, so it is only shown when both agree on the date. Otherwise it is
+  unknown.
 
 For automations, save the last processed boundary in a persistent helper.
 Only advance it on a valid, later date. When a bill arrives several days late,

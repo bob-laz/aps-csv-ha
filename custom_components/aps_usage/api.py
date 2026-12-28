@@ -80,6 +80,8 @@ HOURLY_USAGE_URL = "https://mobi.aps.com/ccb-billing/v1/gethourlyusagecharges"
 # Total usage per hour for up to a year. A read, although it is a POST.
 HOURLY_RANGE_URL = "https://mobi.aps.com/customeraccountservices/v1/getsimpleusagedata"
 HOURLY_RANGE_TIMEOUT_SECONDS = 150
+# Demand peak of the billing cycle that contains a date. Also a read.
+PEAK_DEMAND_URL = "https://mobi.aps.com/ccb-billing/v1/getbilledpeakdemandsbydates"
 # The account details in GetAllUserDetails, for a token instead of a web session
 ACCOUNT_DETAILS_URL = (
     "https://mobi.aps.com/customeraccountservices/v1/GetAccountDetails"
@@ -366,6 +368,7 @@ class APSUsageAPI:
         self._premise_id: str | None = None
         self._premise_address: str | None = None
         self._premises: list[dict[str, Any]] = []
+        self._service: dict[str, Any] = {}
 
     # ------------------------------------------------------------------
     # Authentication
@@ -519,6 +522,7 @@ class APSUsageAPI:
         self._sp_id = None
         self._premise_id = None
         self._premise_address = None
+        self._service = {}
 
         for premise in premise_list:
             for sasp in premise.get("sASPDetails", []):
@@ -527,6 +531,7 @@ class APSUsageAPI:
                     continue
                 sa_end = sasp.get("sAEndDate", "")
                 if not sa_end:  # Empty end date = currently active
+                    self._service = sasp
                     self._sa_id = sasp.get("sAID")
                     self._sp_id = sasp.get("sPID")
                     self._premise_id = premise.get("premiseID")
@@ -541,6 +546,7 @@ class APSUsageAPI:
                 for sasp in premise.get("sASPDetails", []):
                     if not sasp.get("sAID"):
                         continue
+                    self._service = sasp
                     self._sa_id = sasp.get("sAID")
                     self._sp_id = sasp.get("sPID")
                     self._premise_id = premise.get("premiseID")
@@ -673,6 +679,27 @@ class APSUsageAPI:
             ),
             "hourlyUsageDetail",
         )
+
+    async def get_peak_demand(self, day: date) -> list[Any]:
+        """Fetch the demand peak of the billing cycle that contains a day."""
+        if not self._service.get("meterBadgeNumber"):
+            raise APSApiError("no meter number")
+        status, data = await self._read(
+            PEAK_DEMAND_URL,
+            body={
+                "GetPeakDemandByDatesRequest": {
+                    "displayType": "D",
+                    "accountId": self._account_id or "",
+                    "dateAndMeters": [
+                        {
+                            "billingDate": day.isoformat(),
+                            "meterbadgenumber": self._service["meterBadgeNumber"],
+                        }
+                    ],
+                }
+            },
+        )
+        return _rows(_unwrap(status, data), "peakDemands")
 
     async def _get_usage(self, url: str, **dates: str) -> dict[str, Any]:
         """Query a usage endpoint for the active service."""

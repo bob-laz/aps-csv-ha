@@ -16,6 +16,8 @@ All in `custom_components/aps_usage/`:
 - `offpeak.py`: weekends and APS holidays, which have no on-peak hours
 - `statistics.py`: imports hourly readings as external long-term statistics
 - `__init__.py`: setup and unloading
+- `optional.py`: data that may fail without affecting usage and billing, mostly read once a
+  day
 - `coordinator.py`: hourly update, stored as the entry's `runtime_data`
 - `config_flow.py`: setup form, and the prompt when APS rejects the saved password
 - `entity.py`, `sensor.py`, `binary_sensor.py`: entities
@@ -67,6 +69,8 @@ Change them together, then run `uv lock --project tests/minimum`.
 - Raise `APSInvalidCredentials` only when APS says the login is wrong. It stops polling
   and asks the user for a password, so rate limits and outages must not cause it.
 - Keep requests to APS few: poll hourly, and pause between backfill requests.
+- Requests that usage and billing do not depend on use `APSUsageAPI._read`, which never
+  signs in. Read data that rarely changes once a day, through `optional.py`.
 - Update `README.md` when entities, setup or requests to APS change.
 
 ## Privacy

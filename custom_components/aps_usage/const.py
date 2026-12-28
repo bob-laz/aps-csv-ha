@@ -1,5 +1,7 @@
 """Constants for the APS Usage integration."""
 
+from datetime import timedelta
+
 DOMAIN = "aps_usage"
 
 # Update interval: every hour (APS data refreshes daily, not real-time)
@@ -18,3 +20,8 @@ STATS_REQUEST_DELAY_SECONDS = 1
 # on-peak and off-peak split. A failure is tried again after the given time.
 STATS_HISTORY_DAYS = 365
 STATS_HISTORY_RETRY_SECONDS = 86400
+
+# Optional data that rarely changes: how often to read it, and when to try again after
+# a failure. Just below a round number, so that the hourly update does not miss it.
+OPTIONAL_REFRESH = timedelta(hours=23, minutes=30)
+OPTIONAL_RETRY = timedelta(hours=5, minutes=30)

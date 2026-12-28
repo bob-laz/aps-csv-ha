@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from datetime import date, datetime, timedelta
 
 from homeassistant.components.recorder import get_instance
@@ -32,7 +31,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import EnergyConverter
 
 from .api import APSApiError, APSUsageAPI, APSUsageData, account_key
-from .billing import ARIZONA, number
+from .billing import ARIZONA, minute_of_day, number
 from .const import (
     DOMAIN,
     STATS_BACKFILL_DAYS,
@@ -54,21 +53,7 @@ STREAMS = {
 }
 Hours = dict[str, dict[int, float]]
 
-_TIME = re.compile(r"\b(\d{1,2}):(\d{2})(?::\d{2})?\s*([AP]M)?", re.IGNORECASE)
 _DAY_MINUTES = 24 * 60
-
-
-def _minute_of_day(label: object) -> int | None:
-    """Minutes after midnight for a label such as "01:00 AM" or "13:15"."""
-    match = _TIME.search(str(label or ""))
-    if not match:
-        return None
-    hour, minute = int(match[1]), int(match[2])
-    if match[3]:
-        if not 1 <= hour <= 12:
-            return None
-        hour = hour % 12 + (12 if match[3].upper() == "PM" else 0)
-    return hour * 60 + minute if hour < 24 and minute < 60 else None
 
 
 def hourly_usage(response: dict, labels_end: bool | None = None) -> tuple[Hours, bool]:
@@ -83,7 +68,7 @@ def hourly_usage(response: dict, labels_end: bool | None = None) -> tuple[Hours,
         (minute, item)
         for item in response.get("series") or []
         if isinstance(item, dict)
-        and (minute := _minute_of_day(item.get("readTime") or item.get("date")))
+        and (minute := minute_of_day(item.get("readTime") or item.get("date")))
         is not None
     ]
     if readings and readings[0][0] == 0:
