@@ -1,17 +1,20 @@
 """Offline tests for refreshing the token. All tokens and accounts are synthetic."""
 
+import asyncio
 import base64
 import json
 import unittest
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
 
-from custom_components.aps_usage.api import APSApiError, APSUsageAPI
+from custom_components.aps_usage.api import ARIZONA, APSApiError, APSUsageAPI
 
 CLAIMS = {"azp": "client", "aud": "api", "scp": "read"}
 LATER = 4102444800
+TODAY = datetime.now(ARIZONA).date()
+LAST_READ = TODAY - timedelta(days=20)
 ACCOUNT = {
     "getAccountDetailsResponse": {
         "getAccountDetailsRes": {
@@ -35,8 +38,8 @@ HISTORY = {
     "getBilledUsageHistoryResponse": {
         "getBilledUsageHistoryRes": {
             "bills": [
-                {"billCycleEndDate": "2026-01-10"},
-                {"billCycleEndDate": "2026-02-10"},
+                {"billCycleEndDate": (LAST_READ - timedelta(days=30)).isoformat()},
+                {"billCycleEndDate": LAST_READ.isoformat()},
             ],
             "ratePlanList": {
                 "ratePlans": [{"startDate": "2025-05-01"}, {"startDate": "2021-01-01"}]
@@ -169,12 +172,14 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["outstanding_balance"], "12.5")
         self.assertTrue(data["auto_pay"])
         self.assertFalse(data["budget_billing"])
-        self.assertEqual(data["bill_segment_end_date"], date(2026, 2, 10))
+        self.assertEqual(data["bill_segment_end_date"], LAST_READ)
         self.assertEqual(data["rate_plan_start"], date(2025, 5, 1))
         first, second = (c.args[0] for c in api._session.get.call_args_list)
         self.assertIn("GetAccountDetails?", first)
         self.assertIn("getbilledusagehistory?", second)
         self.assertIn("sa-id=a", second)
+        self.assertIn(f"start-date={TODAY - timedelta(days=120)}", second)
+        self.assertIn(f"end-date={TODAY}", second)
         api.authenticate.assert_not_awaited()
 
     async def test_billing_falls_back_to_signing_in(self):
@@ -228,12 +233,79 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["account_id"], "other")
         api.authenticate.assert_not_awaited()
 
-    async def test_missing_history_signs_in(self):
+    async def test_malformed_history_signs_in(self):
+        def history(**parts):
+            return {
+                "getBilledUsageHistoryResponse": {"getBilledUsageHistoryRes": parts}
+            }
+
+        for answer in (
+            {},
+            {"getBilledUsageHistoryResponse": "x"},
+            history(ratePlanList="x"),
+            history(bills=["x"]),
+            history(bills=1),
+        ):
+            with self.subTest(answer=answer):
+                api = expired_api()
+                api._session.post.return_value = reply({"access_token": token(LATER)})
+                api._session.get.side_effect = [
+                    reply(ACCOUNT),
+                    reply(answer),
+                    web_session(),
+                ]
+                await api.get_financial_data()
+                api.authenticate.assert_awaited_once()
+
+    async def test_account_change_during_history_is_discarded(self):
         api = expired_api()
         api._session.post.return_value = reply({"access_token": token(LATER)})
-        api._session.get.side_effect = [reply(ACCOUNT), reply({}), web_session()]
-        await api.get_financial_data()
-        api.authenticate.assert_awaited_once()
+        answer = reply(HISTORY)
+
+        async def account_changes(*_, **__):
+            api._account_id = "other"
+            api._web_session = True
+            return json.loads(json.dumps(HISTORY))
+
+        answer.__aenter__.return_value.json.side_effect = account_changes
+        api._session.get.side_effect = [
+            reply(details({"currentBalance": "99"})),
+            answer,
+            web_session(AccountID="other"),
+        ]
+        data = await api.get_financial_data()
+        self.assertEqual(data["outstanding_balance"], "12.5")
+
+    async def test_simultaneous_requests_refresh_once(self):
+        api = expired_api()
+        answer = reply({"access_token": token(LATER)})
+
+        async def slow(*_):
+            await asyncio.sleep(0)
+            return json.dumps({"access_token": token(LATER)})
+
+        answer.__aenter__.return_value.text = slow
+        api._session.post.return_value = answer
+        await asyncio.gather(api._ensure_authenticated(), api._ensure_authenticated())
+        api._session.post.assert_called_once()
+        api.authenticate.assert_not_awaited()
+
+    async def test_refused_token_already_replaced_is_not_a_sign_in(self):
+        api = expired_api()
+
+        async def replaced(*_):
+            api._b2c_access_token = "new"
+            return MagicMock(status=401)
+
+        refused = reply({}, 401)
+        refused.__aenter__.side_effect = replaced
+        ok = reply({"a": 1})
+        ok.__aenter__.return_value.raise_for_status = MagicMock()
+        api._session.get.side_effect = [refused, ok]
+        self.assertEqual(await api._get("https://example.com", {}), {"a": 1})
+        headers = api._session.get.call_args.kwargs["headers"]
+        self.assertEqual(headers["Authorization"], "Bearer new")
+        api.authenticate.assert_not_awaited()
 
     async def test_no_bill_yet_is_not_an_error(self):
         api = expired_api()

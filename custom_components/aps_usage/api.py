@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
@@ -114,6 +115,12 @@ def _token_expiry(token: str) -> datetime | None:
         return datetime.fromtimestamp(_token_claims(token)["exp"], UTC)
     except (KeyError, TypeError, ValueError, OverflowError, OSError):
         return None
+
+
+def _section(data: dict[str, Any], key: str) -> dict[str, Any]:
+    """Return part of a response, or an empty one if it is not an object."""
+    value = data.get(key)
+    return value if isinstance(value, dict) else {}
 
 
 def _latest(rows: list[dict[str, Any]], field: str) -> str | None:
@@ -311,6 +318,8 @@ class APSUsageAPI:
         self._b2c_access_token: str | None = None
         self._token_expiry: datetime | None = None
         self._refresh_token: str | None = None
+        # Hourly statistics run beside the sensors and share the token.
+        self._auth_lock = asyncio.Lock()
         # Whether the aps.com session behind GetAllUserDetails is still usable
         self._web_session = False
         self._profile: dict[str, Any] = {}
@@ -505,20 +514,21 @@ class APSUsageAPI:
 
     async def _ensure_authenticated(self) -> None:
         """Ensure the token is valid. Sign in only if it cannot be refreshed."""
-        if (
-            self._b2c_access_token
-            and self._token_expiry
-            and datetime.now(UTC) < self._token_expiry
-        ):
-            return
-        if self._refresh_token:
-            try:
-                await self._refresh()
-                _LOGGER.debug("APS: Token refreshed without signing in")
+        async with self._auth_lock:
+            if (
+                self._b2c_access_token
+                and self._token_expiry
+                and datetime.now(UTC) < self._token_expiry
+            ):
                 return
-            except (APSAuthError, aiohttp.ClientError, TimeoutError) as err:
-                _LOGGER.debug("APS: Refresh failed (%s), signing in again", err)
-        await self.authenticate()
+            if self._refresh_token:
+                try:
+                    await self._refresh()
+                    _LOGGER.debug("APS: Token refreshed without signing in")
+                    return
+                except (APSAuthError, aiohttp.ClientError, TimeoutError) as err:
+                    _LOGGER.debug("APS: Refresh failed (%s), signing in again", err)
+            await self.authenticate()
 
     async def _refresh(self) -> None:
         """Exchange the refresh token for a new access token."""
@@ -626,9 +636,10 @@ class APSUsageAPI:
     async def _get(self, url: str, params: dict[str, str]) -> dict[str, Any]:
         """Query mobi.aps.com, signing in again once if APS refuses the token."""
         url = f"{url}?{urllib.parse.urlencode(params)}"
+        token = self._b2c_access_token
         headers = {
             "Accept": "application/json, text/plain, */*",
-            "Authorization": f"Bearer {self._b2c_access_token}",
+            "Authorization": f"Bearer {token}",
             "Ocp-Apim-Subscription-Key": OCP_APIM_KEY,
             "Origin": SITECORE_BASE,
             "Referer": f"{SITECORE_BASE}/en/Residential/Account/Overview/Dashboard",
@@ -639,7 +650,9 @@ class APSUsageAPI:
             async with self._session.get(url, headers=headers) as resp:
                 if resp.status == 401:
                     _LOGGER.warning("APS: Token refused, signing in again.")
-                    await self.authenticate()
+                    async with self._auth_lock:
+                        if self._b2c_access_token == token:
+                            await self.authenticate()
                     headers["Authorization"] = f"Bearer {self._b2c_access_token}"
                     async with self._session.get(url, headers=headers) as retry:
                         retry.raise_for_status()
@@ -661,11 +674,18 @@ class APSUsageAPI:
         if not self._web_session:
             try:
                 account = await self._account_from_token()
-            except (APSApiError, TimeoutError, ValueError) as err:
+            except (
+                APSApiError,
+                TimeoutError,
+                AttributeError,
+                TypeError,
+                ValueError,
+            ) as err:
                 _LOGGER.debug("APS: No billing for token (%r), using the website", err)
                 # A refused token has already led to a new sign-in.
-                if not self._web_session:
-                    await self.authenticate()
+                async with self._auth_lock:
+                    if not self._web_session:
+                        await self.authenticate()
         if account is None:
             account = await self._account_from_session()
         profile = self._profile
@@ -687,12 +707,12 @@ class APSUsageAPI:
             "last_payment_amount": fin.get("lastPayAmt"),
             "last_payment_date": fin.get("lastPayDt"),
             "auto_pay": flag(
-                (account.get("getAutoPayDetails") or {}).get(
+                _section(account, "getAutoPayDetails").get(
                     "autoPay", profile.get("autoPay")
                 )
             ),
             "budget_billing": flag(
-                (account.get("checkAccountOnBudget") or {}).get(
+                _section(account, "checkAccountOnBudget").get(
                     "isEnrolledInBudget", profile.get("isEnrolledInBudget")
                 )
             ),
@@ -712,8 +732,6 @@ class APSUsageAPI:
                 "search-type": "APS_DASHBOARD",
             },
         )
-        if self._account_id != requested:
-            raise APSApiError("APS account changed while reading billing")
         account = _account(data)
         _LOGGER.debug("APS: Account fields=%s", sorted(account or data))
         for part in ("getAccountFinancialDetails", "getSASPListByAccountID"):
@@ -721,7 +739,11 @@ class APSUsageAPI:
                 raise APSApiError(f"{part} missing")
         if not isinstance(account["getAccountFinancialDetails"], dict):
             raise APSApiError("getAccountFinancialDetails is not an object")
-        await self._add_service_dates(account["getSASPListByAccountID"])
+        if self._account_id == requested:
+            await self._add_service_dates(account["getSASPListByAccountID"])
+        # Either request can sign in again.
+        if self._account_id != requested:
+            raise APSApiError("APS account changed while reading billing")
         return account
 
     async def _add_service_dates(self, service_list: dict[str, Any]) -> None:
