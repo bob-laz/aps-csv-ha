@@ -1,10 +1,16 @@
 # APS Usage — Home Assistant Integration
 
-[![GitHub Release](https://img.shields.io/github/release/conexocasa/aps-csv-ha.svg)](https://github.com/Conexo-Casa/aps-csv-ha/releases)
-[![Home Assistant Marketplace](https://img.shields.io/badge/HA%20Marketplace-custom%20repository-41BDF5.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Conexo-Casa&repository=aps-csv-ha&category=integration)
+[![Validate](https://github.com/bob-laz/aps-csv-ha/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/bob-laz/aps-csv-ha/actions/workflows/validate.yml)
+[![Home Assistant Marketplace](https://img.shields.io/badge/HA%20Marketplace-custom%20repository-41BDF5.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=bob-laz&repository=aps-csv-ha&category=integration)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 A custom Home Assistant integration for **Arizona Public Service (APS)** customers that provides real-time energy usage and billing sensors — no APS mobile app or CSV download required.
+
+This is an independently maintained fork of
+[Conexo-Casa/aps-csv-ha](https://github.com/Conexo-Casa/aps-csv-ha), the original
+integration by [Conexo Casa](https://github.com/Conexo-Casa). It has changed too much
+to merge back, so please report problems with this version here and not to the
+original project.
 
 ---
 
@@ -101,12 +107,12 @@ are estimates and should not be summed across days.
 
 ### Marketplace (Home Assistant 2026.11 and newer)
 
-[![Open your Home Assistant instance and show this repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Conexo-Casa&repository=aps-csv-ha&category=integration)
+[![Open your Home Assistant instance and show this repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=bob-laz&repository=aps-csv-ha&category=integration)
 
 Or by hand:
 
 1. Go to **Settings → Marketplace**.
-2. Select **Add from link** (top right) and enter `Conexo-Casa/aps-csv-ha`.
+2. Select **Add from link** (top right) and enter `bob-laz/aps-csv-ha`.
    The first time, Home Assistant asks you to connect GitHub. That is a one-time,
    read-only sign-in on github.com.
 3. Open **APS Usage** and select **Install**. The setup screen opens right away; a first
@@ -118,15 +124,24 @@ repair that offers to restart.
 ### HACS (Home Assistant 2026.10 and older)
 
 1. HACS → **Integrations** → **⋮** → **Custom repositories**.
-2. Add `https://github.com/Conexo-Casa/aps-csv-ha`, category **Integration**.
+2. Add `https://github.com/bob-laz/aps-csv-ha`, category **Integration**.
 3. Download **APS Usage**, then restart Home Assistant.
 
 An existing HACS install moves to the Marketplace by itself when you upgrade to 2026.11.
 
+### Switching from the original integration
+
+Both versions use the same `aps_usage` domain, so only one can be installed.
+
+1. Delete the APS Usage entry under **Settings → Devices & Services**. This removes
+   its entities, and the new ones have different IDs and start without their history.
+2. Uninstall `Conexo-Casa/aps-csv-ha` in the Marketplace or HACS and remove it from
+   the custom repositories.
+3. Install this fork as above, restart Home Assistant, and add APS Usage again.
 
 ### Manual installation
 
-1. Download the latest release from the [Releases page](https://github.com/Conexo-Casa/aps-csv-ha/releases) or clone this repository.
+1. [Download the `main` branch](https://github.com/bob-laz/aps-csv-ha/archive/refs/heads/main.zip) and unzip it, or clone this repository.
 2. Copy the `custom_components/aps_usage/` folder into your Home Assistant config directory:
    ```
    config/
@@ -199,8 +214,8 @@ All energy sensors carry these extra attributes:
 
 | Attribute | Example | Description |
 |-----------|---------|-------------|
-| `account_id` | `0539389128` | APS account number |
-| `premise_address` | `1049 N VILLA NUEVA DR...` | Service address |
+| `account_id` | `1234567890` | APS account number |
+| `premise_address` | `123 E EXAMPLE ST...` | Service address |
 | `latest_data_date` | `2026-05-13` | Date of most recent data |
 | `bill_cycle_start` | `2026-04-09` | Start of current billing cycle |
 
@@ -227,7 +242,7 @@ All energy sensors carry these extra attributes:
 | Attribute | Example | Description |
 |-----------|---------|-------------|
 | `last_payment_date` | `04-30-2026` | Date of last payment |
-| `account_id` | `0539389128` | APS account number |
+| `account_id` | `1234567890` | APS account number |
 
 ---
 
@@ -345,6 +360,11 @@ Pull requests are welcome! When reporting a bug, please include:
 3. Relevant log entries (with **all credentials and account numbers redacted**)
 
 ## Credits
+
+[Conexo Casa](https://github.com/Conexo-Casa) created the
+[original integration](https://github.com/Conexo-Casa/aps-csv-ha), including the APS
+sign-in, the usage and billing requests and the first sensors. This fork builds on
+that work under the same MIT license.
 
 The hourly import builds on work by
 [anuroopranghat](https://github.com/anuroopranghat/aps-csv-ha) and

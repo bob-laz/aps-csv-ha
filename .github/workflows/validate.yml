@@ -31,7 +31,7 @@ jobs:
           category: integration
           comment: false
           # Repository settings that only matter for listing in the public catalog
-          ignore: issues topics
+          ignore: topics
 
   lint:
     name: Lint
