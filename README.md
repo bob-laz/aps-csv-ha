@@ -440,6 +440,9 @@ far and outage sensors show unknown until APS has answered, usually a few second
 - **One service address per APS account:** the active one. Others can't be chosen.
 - **Older hours have no on-peak split:** APS gives only the total for the hours before the
   first 30 days.
+- **No solar data:** solar generation and energy sent to the grid are not shown, and accounts
+  with solar are untested, because the maintainer doesn't have one. If you do and would like
+  to help add it, please [open an issue](https://github.com/bob-laz/aps-csv-ha/issues).
 - **Read-only:** you can't pay a bill, change your rate plan or report an outage.
 - **Unofficial:** APS offers no public API, so a change at APS can stop updates until the
   integration is updated.
