@@ -1,10 +1,11 @@
 # APS Usage — Home Assistant Integration
 
+[![Release](https://img.shields.io/github/v/release/bob-laz/aps-csv-ha)](https://github.com/bob-laz/aps-csv-ha/releases/latest)
 [![Validate](https://github.com/bob-laz/aps-csv-ha/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/bob-laz/aps-csv-ha/actions/workflows/validate.yml)
 [![Home Assistant Marketplace](https://img.shields.io/badge/HA%20Marketplace-custom%20repository-41BDF5.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=bob-laz&repository=aps-csv-ha&category=integration)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A custom Home Assistant integration for **Arizona Public Service (APS)** customers that provides real-time energy usage and billing sensors — no APS mobile app or CSV download required.
+A custom Home Assistant integration for **Arizona Public Service (APS)** customers that provides energy usage and billing sensors — no APS mobile app or CSV download required.
 
 This is an independently maintained fork of
 [Conexo-Casa/aps-csv-ha](https://github.com/Conexo-Casa/aps-csv-ha), the original
@@ -141,7 +142,7 @@ Both versions use the same `aps_usage` domain, so only one can be installed.
 
 ### Manual installation
 
-1. [Download the `main` branch](https://github.com/bob-laz/aps-csv-ha/archive/refs/heads/main.zip) and unzip it, or clone this repository.
+1. Download the source code of the [latest release](https://github.com/bob-laz/aps-csv-ha/releases/latest) and unzip it.
 2. Copy the `custom_components/aps_usage/` folder into your Home Assistant config directory:
    ```
    config/
@@ -151,12 +152,13 @@ Both versions use the same `aps_usage` domain, so only one can be installed.
 3. **Restart Home Assistant.**
 4. Follow [Configuration](#configuration) below.
 
-> **Tip:** If you have SSH or terminal access to your HA host, you can install with two commands:
+> **Tip:** If you have SSH or terminal access to your HA host, you can install from there:
 > ```bash
+> VERSION=0.3.0  # the latest release
 > mkdir -p /config/custom_components/aps_usage
-> curl -sL https://github.com/bob-laz/aps-csv-ha/archive/refs/heads/main.tar.gz \
+> curl -sL https://github.com/bob-laz/aps-csv-ha/archive/refs/tags/v$VERSION.tar.gz \
 >   | tar xz -C /config/custom_components/aps_usage --strip-components=3 \
->     aps-csv-ha-main/custom_components/aps_usage
+>     aps-csv-ha-$VERSION/custom_components/aps_usage
 > ```
 > Then restart HA.
 

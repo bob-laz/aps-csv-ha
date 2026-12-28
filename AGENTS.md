@@ -65,6 +65,13 @@ This repository is public. Never commit, log or put in a test or example any rea
 passwords, tokens, cookies, account or meter numbers, addresses or APS responses. Debug
 logs may show field names, status codes and expiry times, but not the sensitive values.
 
+## Releases
+
+Only when the maintainer asks. Set the version in `manifest.json` and in the README's
+install command with a pull request, then create a GitHub release from `main` tagged
+`v` plus that version. Users get it through the Marketplace or HACS, so the notes should
+say what changes for them, breaking changes first.
+
 ## AI reviews
 
 Three tools review pull requests and read this file. They comment; they don't block
