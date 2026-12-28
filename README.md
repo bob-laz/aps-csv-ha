@@ -478,11 +478,11 @@ Home Assistant retries by itself: during setup after a short wait, later at the 
 
 | Error | Cause | Fix |
 |-------|-------|-----|
-| `Login blocked/failed` | APS is limiting sign-ins | Wait; reloading again and again can make it worse |
-| `No active service agreement found` | The account has no service agreement the integration can use | [Open an issue](https://github.com/bob-laz/ha-aps-usage/issues) with your [diagnostics file](#download-diagnostics) |
+| `Login blocked/failed` | APS did not give a usable answer to the sign-in. Often it is limiting sign-ins, but it can also have problems or have changed its login | Wait; reloading again and again can make it worse. If it lasts more than a day, [open an issue](https://github.com/bob-laz/ha-aps-usage/issues) with your [diagnostics file](#download-diagnostics) |
+| `No active service agreement found` or `no service agreement` | The account has no service agreement the integration can use | Open an issue with your diagnostics file |
 | Other `APS authentication error` | The sign-in failed or APS changed its response | If it lasts more than a day, open an issue with your diagnostics file |
 | `APS connection error` | Home Assistant can't reach APS | Check its network and DNS |
-| `APS unexpected error` | APS is having problems, answered too slowly or changed its response | If it lasts more than a day, open an issue with your diagnostics file |
+| `APS unexpected error` | The text after it says more. `Failed to reach the APS API` or `TimeoutError` means a network problem or a slow answer from APS. Anything else can be a problem at APS, a changed response or a bug in the integration | For a network problem, check Home Assistant's network and DNS. If it lasts more than a day, open an issue with your diagnostics file |
 
 ### Download diagnostics
 Open **Settings → Devices & Services → APS Usage**, then **⋮** next to your account, and
