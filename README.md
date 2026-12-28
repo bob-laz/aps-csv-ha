@@ -114,17 +114,20 @@ Blindly clearing a live tracker at statement arrival can discard an early peak.
 
 | Group | Readings |
 | --- | --- |
-| Daily usage | Yesterday’s super off-peak kWh, on-peak demand and demand charge, average temperature, estimated/missing flags, latest usage date, rate plan |
-| Statement | Billing days, read type, average temperature, beginning and ending balances, payments, adjustments, corrections, current charges, ready and past-due flags |
+| Daily usage | Yesterday’s super off-peak kWh, on-peak demand and demand charge, average temperature, estimated kWh in total and by period, estimated/missing flags, latest usage date, rate plan |
+| Statement | Year-ago bill usage and charges, billing days, read type, average temperature, beginning and ending balances, payments, adjustments, corrections, current charges, ready and past-due flags |
 | Payments | New charges, last payment date, late charge date, AutoPay enrollment, withdrawal date and amount, budget billing enrollment |
 | Service | Service start and rate plan effective date |
-| Optional (disabled by default) | Year-ago bill usage and charges, overnight usage, estimated kWh by period, estimated energy charge, total and per-period energy charges |
+| Optional (disabled by default) | Overnight usage, estimated overnight usage, energy charge, estimated energy charge |
 
 AutoPay, budget billing, online bill, payment status, power outage, and estimated or missing
 readings show worded states. The outage, payment status and missing readings entities have
 the `problem` device class. Automations use `on` and `off` for all of them. APS does not
 document what its "ready to view" flag means, so **Online bill** can read "Not ready"
 after a bill has been issued.
+
+The estimated kWh sensors are unknown on days without estimated readings. Do not add them
+to **Yesterday usage**, which already includes them.
 
 Use the device's entity list to enable optional fields when APS supplies them.
 Blank values remain unknown, with one exception: after a weekend or an APS holiday,

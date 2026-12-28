@@ -31,9 +31,6 @@ class Reading(TypedDict, total=False):
     effRateSchedule: object
     avgTemp: object
     energyChargeAmt: object
-    onPeakEnergyChargeAmt: object
-    offPeakEnergyChargeAmt: object
-    superOffPeakEnergyChargeAmt: object
     energyChargeAmtEstimated: object
     overnightKWHUsageReading: object
     totalUsageEstimated: object

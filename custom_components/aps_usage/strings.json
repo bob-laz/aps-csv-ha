@@ -216,15 +216,6 @@
       "yesterday_energy_charge": {
         "name": "Yesterday energy charge"
       },
-      "yesterday_on_peak_charge": {
-        "name": "Yesterday on-peak charge"
-      },
-      "yesterday_off_peak_charge": {
-        "name": "Yesterday off-peak charge"
-      },
-      "yesterday_super_off_peak_charge": {
-        "name": "Yesterday super off-peak charge"
-      },
       "yesterday_estimated_charge": {
         "name": "Yesterday estimated energy charge"
       },
