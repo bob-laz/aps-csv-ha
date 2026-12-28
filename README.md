@@ -384,7 +384,6 @@ alias: APS power outage
 triggers:
   - trigger: state
     entity_id: binary_sensor.aps_usage_power_outage
-    not_from: unavailable
     to: "on"
 actions:
   - action: notify.mobile_app_YOUR_PHONE
@@ -395,7 +394,8 @@ actions:
 
 The integration checks once per hour, so the notification can be up to an hour late. It
 is sent only if Home Assistant and your internet connection still have power, for example
-from a battery backup.
+from a battery backup. If the sensor drops out during an outage, for example when Home
+Assistant restarts, you get the notification again.
 
 ---
 
