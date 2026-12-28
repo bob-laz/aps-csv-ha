@@ -239,17 +239,19 @@ moves the stored sums up without changing any hour's usage. The older hours:
 
 If that request fails, it is tried again a day later or after a restart.
 
-In the Energy dashboard, use either the total or the separate periods, and do not
-add them next to another meter that measures the same usage: it would be counted
-twice.
-
 ## Energy Dashboard
 
-Use the current billing cycle kWh sensor for a resetting total. A change to
-the initial cycle selection can show up as a reset in long-term statistics.
-Yesterday, rolling totals, balances and individual payments are snapshots.
-They have no measurement state class because Home Assistant rejects that class
-for energy and monetary sensors.
+Add **APS hourly usage** as grid consumption in the Energy dashboard's settings. It puts
+each hour's usage where it belongs, up to a year back. APS posts usage about a day late,
+so today stays empty.
+
+To see the periods separately, add the on-peak, off-peak and super off-peak statistics
+instead. Use either the total or the separate periods, and do not add them next to
+another meter that measures the same usage: it would be counted twice.
+
+The sensors are a poorer fit. Only **Current cycle usage** can be picked there, and it
+counts a whole day's usage at the time APS posts it. The other kWh sensors are snapshots,
+such as yesterday's total, so they have no state class and can't be added.
 
 ---
 
@@ -292,31 +294,108 @@ All energy sensors carry these extra attributes:
 
 ---
 
-## Lovelace Cards
+## Dashboard Examples
 
-Here is a minimal Lovelace configuration to display your APS data:
+These use only cards that come with Home Assistant. To add one, edit your dashboard,
+choose **Add card**, then **Manual**, and paste the YAML.
+
+The examples use the default entity IDs. If your APS Usage device is in an area, your IDs
+may start with its name, such as `sensor.garage_aps_usage_current_balance`. Change them in
+the YAML, or pick the entities again in the card editor.
+
+### Usage and billing
 
 ```yaml
-type: entities
-title: APS Energy
-entities:
-  - entity: sensor.aps_usage_yesterday_usage
+type: grid
+title: APS
+columns: 2
+square: false
+cards:
+  - type: tile
+    entity: sensor.aps_usage_current_cycle_usage
+    name: This cycle
+  - type: tile
+    entity: sensor.aps_usage_yesterday_usage
     name: Yesterday
-  - entity: sensor.aps_usage_current_cycle_usage
-    name: This Billing Cycle
-  - entity: sensor.aps_usage_last_30_days_usage
-    name: Last 30 Days
-  - entity: sensor.aps_usage_yesterday_on_peak_usage
-    name: On-Peak (Yesterday)
-  - entity: sensor.aps_usage_yesterday_off_peak_usage
-    name: Off-Peak (Yesterday)
-  - entity: sensor.aps_usage_current_balance
-    name: Current Balance
-  - entity: sensor.aps_usage_bill_due_date
-    name: Due Date
-  - entity: sensor.aps_usage_last_payment_amount
-    name: Last Payment
+  - type: tile
+    entity: sensor.aps_usage_current_cycle_charges_so_far
+    name: Charges so far
+    icon: mdi:cash-clock
+  - type: tile
+    entity: sensor.aps_usage_current_cycle_average_cost_per_day
+    name: Cost per day
+    icon: mdi:chart-line
+  - type: tile
+    entity: sensor.aps_usage_current_balance
+    name: Balance
+  - type: tile
+    entity: sensor.aps_usage_bill_due_date
+    name: Due date
+  - type: tile
+    entity: sensor.aps_usage_current_cycle_peak_demand
+    name: Peak demand
+  - type: tile
+    entity: binary_sensor.aps_usage_power_outage
+    name: Power outage
+    icon: mdi:transmission-tower
 ```
+
+**Charges so far** covers the current billing cycle. **Balance** is what you owe on bills
+APS has already issued. Peak demand matters only on plans with a demand charge, so remove
+that tile if yours has none.
+
+### Hourly usage chart
+
+The [hourly statistics](#hourly-usage-history) have IDs that differ for every account.
+To find yours, open **Settings → Tools → Statistics** (**Developer tools → Statistics** in
+older versions) and search for `aps_usage:`. Replace `YOUR_ID` below with the part
+between `aps_usage:` and the period.
+
+```yaml
+type: statistics-graph
+title: APS hourly usage
+chart_type: bar-stack
+period: hour
+days_to_show: 4
+stat_types:
+  - change
+entities:
+  - entity: aps_usage:YOUR_ID_off_peak
+    name: Off-peak
+    color: "#4c8bf5"
+  - entity: aps_usage:YOUR_ID_super_off_peak
+    name: Super off-peak
+    color: "#2fa58a"
+  - entity: aps_usage:YOUR_ID_on_peak
+    name: On-peak
+    color: "#f28c28"
+```
+
+Remove the periods your plan doesn't have. For one color, or to look back further than
+the split goes, use only `aps_usage:YOUR_ID_usage`.
+
+### Outage notification
+
+This is an automation, not a card. Create an empty one, choose **Edit in YAML** from its
+menu, and put your own phone in the last step.
+
+```yaml
+alias: APS power outage
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.aps_usage_power_outage
+    not_from: unavailable
+    to: "on"
+actions:
+  - action: notify.mobile_app_YOUR_PHONE
+    data:
+      title: Power outage
+      message: APS reports an outage at your address.
+```
+
+The integration checks once per hour, so the notification can be up to an hour late. It
+is sent only if Home Assistant and your internet connection still have power, for example
+from a battery backup.
 
 ---
 
