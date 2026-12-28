@@ -497,9 +497,16 @@ class APSUsageAPI:
     async def _ensure_authenticated(self) -> None:
         """Ensure the token is valid. Sign in only if it cannot be refreshed."""
         now = datetime.now(UTC)
-        if self._b2c_access_token and self._token_expiry and now < self._token_expiry:
+        # Only a sign-in updates enrollment, so its age counts even for a valid token.
+        recent = self._signed_in is None or now - self._signed_in < MAX_SIGN_IN_AGE
+        if (
+            recent
+            and self._b2c_access_token
+            and self._token_expiry
+            and now < self._token_expiry
+        ):
             return
-        if self._signed_in and now - self._signed_in < MAX_SIGN_IN_AGE:
+        if self._signed_in and recent:
             try:
                 await self._refresh()
                 _LOGGER.debug("APS: Token refreshed without signing in")
@@ -665,9 +672,11 @@ class APSUsageAPI:
         if not self._web_session:
             try:
                 account = await self._account_from_token()
-            except (APSApiError, ValueError) as err:
-                _LOGGER.debug("APS: No billing for token (%s), signing in", err)
-                await self.authenticate()
+            except (APSApiError, TimeoutError, ValueError) as err:
+                _LOGGER.debug("APS: No billing for token (%r), using the website", err)
+                # A refused token has already led to a new sign-in.
+                if not self._web_session:
+                    await self.authenticate()
         if account is None:
             account = await self._account_from_session()
         profile = self._profile
@@ -697,19 +706,24 @@ class APSUsageAPI:
 
     async def _account_from_token(self) -> dict[str, Any]:
         """Read account details from mobi.aps.com, which needs no web session."""
+        requested = self._account_id
         data = await self._get(
             ACCOUNT_DETAILS_URL,
             {
                 "source": CSS_USER,
-                "account-id": self._account_id or "",
+                "account-id": requested or "",
                 "search-type": "APS_DASHBOARD",
             },
         )
+        if self._account_id != requested:
+            raise APSApiError("APS account changed while reading billing")
         account = _account(data)
         _LOGGER.debug("APS: Account fields=%s", sorted(account or data))
         for part in ("getAccountFinancialDetails", "getSASPListByAccountID"):
             if not account.get(part):
                 raise APSApiError(f"{part} missing")
+        if not isinstance(account["getAccountFinancialDetails"], dict):
+            raise APSApiError("getAccountFinancialDetails is not an object")
         return account
 
     async def _account_from_session(self) -> dict[str, Any]:
@@ -738,6 +752,8 @@ class APSUsageAPI:
         account = _account(details.get("AccountDetails"))
         if not account:
             raise APSApiError("APS billing details missing")
+        if not isinstance(account.get("getAccountFinancialDetails") or {}, dict):
+            raise APSApiError("getAccountFinancialDetails is not an object")
         if (
             profile.get("AccountID")
             and self._account_id
