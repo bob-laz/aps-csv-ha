@@ -15,6 +15,7 @@ import test_billing as t
 from homeassistant import bootstrap, config_entries, core, loader, setup
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.recorder import async_initialize_recorder
 from homeassistant.util import slugify
 
 from custom_components.aps_usage.api import APSUsageAPI
@@ -29,6 +30,7 @@ async def main():
         hass.config_entries = config_entries.ConfigEntries(hass, {})
         await loader.async_get_custom_components(hass)
         await bootstrap.async_load_base_functionality(hass)
+        async_initialize_recorder(hass)
         e = config_entries.ConfigEntry(
             version=1,
             minor_version=1,
@@ -59,6 +61,9 @@ async def main():
                 APSUsageAPI,
                 "get_daily_usage",
                 new=AsyncMock(side_effect=lambda *_: t.usage_data()),
+            ),
+            patch.object(
+                APSUsageAPI, "get_hourly_usage", new=AsyncMock(return_value={})
             ),
             patch.object(
                 APSUsageAPI,

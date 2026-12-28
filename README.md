@@ -142,10 +142,9 @@ An existing HACS install moves to the Marketplace by itself when you upgrade to 
 > **Tip:** If you have SSH or terminal access to your HA host, you can install with two commands:
 > ```bash
 > mkdir -p /config/custom_components/aps_usage
-> for f in __init__.py api.py config_flow.py const.py manifest.json sensor.py; do
->   curl -sL "https://raw.githubusercontent.com/Conexo-Casa/aps-csv-ha/main/custom_components/aps_usage/$f" \
->     -o "/config/custom_components/aps_usage/$f"
-> done
+> curl -sL https://github.com/bob-laz/aps-csv-ha/archive/refs/heads/main.tar.gz \
+>   | tar xz -C /config/custom_components/aps_usage --strip-components=3 \
+>     aps-csv-ha-main/custom_components/aps_usage
 > ```
 > Then restart HA.
 
@@ -163,6 +162,27 @@ The integration will authenticate, auto-detect your active service agreement, an
 > **Multiple service addresses:** If you have more than one APS service address under a single account, the integration automatically selects the **currently active** service (the one with no end date). All sensors reflect that address. The `premise_address` attribute on each sensor shows which address is being used.
 
 ---
+
+## Hourly Usage History
+
+The integration also imports APS's hourly readings into Home Assistant's
+long-term statistics, stored under the hour the energy was used. They are
+statistics, not entities: find them by name in a statistics graph card or in the
+Energy dashboard's statistic picker.
+
+- APS hourly usage
+- APS hourly on-peak usage
+- APS hourly off-peak usage
+- APS hourly super off-peak usage
+
+A period your plan never reports is left out. The first import covers 30 days and
+makes one request per day of usage. After that, new days are added as APS posts
+them, and the last three days are read again when APS changes a daily total. Hours
+missing from a partial day are stored as 0 until APS fills them in.
+
+In the Energy dashboard, use either the total or the separate periods, and do not
+add them next to another meter that measures the same usage: it would be counted
+twice.
 
 ## Energy Dashboard
 
@@ -294,9 +314,11 @@ This integration was reverse-engineered from the APS website (`aps.com`) and the
   ```
   Query parameters: `action=read`, `accountNumber`, `userName`, `emailAddress`, `sAID` (Service Agreement ID), `spId` (Service Point ID), `startDate`, `endDate`, `cSSUser=APSCOM`
 
-- The **active service agreement** is identified from `getSASPListByAccountID` as the entry with an empty `sAEndDate` field.
+- The **active service agreement** is identified from `getSASPListByAccountID` as the entry with an agreement ID and an empty `sAEndDate` field. Solar production meters have no agreement ID and are skipped.
 
 - The response contains a `series` array (one entry per day) with `totalUsage`, `onPeakUsage`, `offPeakUsage`, temperature, and charge amounts, plus `billCycleDates` (unverified chart markers).
+
+- Hourly readings come from `gethourlyusagecharges` on the same host, which takes a single `date`.
 
 ### Financial Data
 - Extracted directly from the `GetAllUserDetails` response — `getAccountFinancialDetails` contains `currentBalance`, `dueDt`, `lastPayAmt`, `lastPayDt`, and `newCharges`. No additional API call is needed.
@@ -315,7 +337,7 @@ This integration was reverse-engineered from the APS website (`aps.com`) and the
 ## Testing
 
 Run `python -m unittest discover -s tests -v` in an environment with Home Assistant
-installed. The tests use synthetic responses and require no APS login. For a registry test with Home Assistant 2026.2.3 (Python 3.13) or 2026.12.3 (Python 3.14), run `PYTHONPATH=. python tests/registry_smoke.py`. It uses a temporary directory, mocks the APS API, and verifies a renamed entity survives reload.
+installed. The tests use synthetic responses and require no APS login. For a registry test with Home Assistant 2026.2.3 (Python 3.13) or 2026.12.3 (Python 3.14), run `PYTHONPATH=. python tests/registry_smoke.py`. It uses a temporary directory, mocks the APS API, and verifies a renamed entity survives reload. `PYTHONPATH=. python tests/statistics_smoke.py` checks the hourly import against a temporary recorder database.
 
 ## Contributing
 
@@ -323,6 +345,12 @@ Pull requests are welcome! When reporting a bug, please include:
 1. Your Home Assistant version (`Settings → About`)
 2. The integration version
 3. Relevant log entries (with **all credentials and account numbers redacted**)
+
+## Credits
+
+The hourly import builds on work by
+[anuroopranghat](https://github.com/anuroopranghat/aps-csv-ha) and
+[damianharouff](https://github.com/damianharouff/aps-csv-ha).
 
 ---
 

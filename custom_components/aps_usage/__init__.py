@@ -8,13 +8,14 @@ from datetime import timedelta
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import APSAuthError, APSUsageAPI, APSUsageData
 from .billing import parse_date
 from .const import DAYS_OF_HISTORY, DOMAIN, UPDATE_INTERVAL_SECONDS
+from .statistics import APSStatistics
 
 _LOGGER = logging.getLogger(__name__)
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
@@ -30,6 +31,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    statistics = APSStatistics(hass, api)
+
+    @callback
+    def import_statistics() -> None:
+        """Run in the background: the first import makes about 30 requests."""
+        if coordinator.last_update_success:
+            entry.async_create_background_task(
+                hass,
+                statistics.async_update(coordinator.data["usage"]),
+                f"{DOMAIN} hourly statistics",
+            )
+
+    entry.async_on_unload(coordinator.async_add_listener(import_statistics))
+    import_statistics()
     return True
 
 

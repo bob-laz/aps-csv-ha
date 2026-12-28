@@ -461,10 +461,14 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
         entry = SimpleNamespace(
-            entry_id="demo", data={"username": "test", "password": "example"}
+            entry_id="demo",
+            data={"username": "test", "password": "example"},
+            async_on_unload=MagicMock(),
+            async_create_background_task=MagicMock(),
         )
         with (
             patch("custom_components.aps_usage.async_get_clientsession"),
+            patch("custom_components.aps_usage.APSStatistics", MagicMock()),
             patch("custom_components.aps_usage.APSDataCoordinator") as make,
         ):
             for _ in range(2):
