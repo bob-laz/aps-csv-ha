@@ -1,6 +1,6 @@
 # Development tools only. Home Assistant installs custom_components/aps_usage directly.
 [project]
-name = "aps-csv-ha"
+name = "ha-aps-usage"
 version = "0" # not published; the integration's version is in manifest.json
 requires-python = ">=3.14.2"
 
