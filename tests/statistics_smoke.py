@@ -40,7 +40,7 @@ def usage(totals, account="1234567890", first=DAY1):
 
 def older_kwh(hour):
     """A different reading for every hour, so that a misplaced one is noticed."""
-    return round(0.5 + hour.timetuple().tm_yday / 100 + hour.hour / 1000, 3)
+    return round((hour.timetuple().tm_yday * 24 + hour.hour) / 1000, 3)
 
 
 def year_of_hours(start, end, skip=()):
