@@ -1,0 +1,80 @@
+# Agent guide
+
+Home Assistant custom integration (`aps_usage`) that signs in to aps.com and reports
+Arizona Public Service usage and billing. There is no official API: endpoints and field
+meanings were worked out from the APS website and app, and can change without notice.
+
+This is an independent fork of `Conexo-Casa/aps-csv-ha`. Open pull requests against
+`main` here, not against the original.
+
+## Layout
+
+All in `custom_components/aps_usage/`:
+
+- `api.py`: sign-in, requests to APS, and `APSUsageData` (daily readings and totals)
+- `billing.py`: turns the billing response into values; tolerant parsing helpers
+- `offpeak.py`: weekends and APS holidays, which have no on-peak hours
+- `statistics.py`: imports hourly readings as external long-term statistics
+- `__init__.py`: setup and the hourly coordinator
+- `entity.py`, `sensor.py`, `binary_sensor.py`: entities
+- `strings.json` and `translations/en.json`: must stay identical
+
+## Checks
+
+CI (`.github/workflows/validate.yml`) runs these, plus hassfest and HACS validation. Use
+a Python environment with `homeassistant` and the recorder's requirements; the workflow
+shows how to build one. Run from the repository root:
+
+```bash
+export PYTHONPATH=.
+uvx ruff@0.17.8 check custom_components tests
+uvx ruff@0.17.8 format --check custom_components tests
+python -m unittest discover -s tests
+python tests/registry_smoke.py
+python tests/statistics_smoke.py
+```
+
+Code must work on the oldest supported Home Assistant version and the latest one. The
+minimum is set in both `hacs.json` and the workflow; change them together.
+
+## Conventions
+
+- Add a test for each behavior change. Tests use made-up data and never contact APS.
+- Every entity extends `APSEntity`, so it belongs to the one APS Usage device. Unique IDs
+  are `{entry_id}_{key}`; changing a key orphans the user's entity and its history.
+- Entity names are plain words without an "APS" prefix, because the device name supplies
+  it. On/off entities get translated states that say what they mean.
+- Show unknown rather than a guess. A blank reading is not zero, and another day's reading
+  never stands in for yesterday's. The exception is an off-peak day, where on-peak and
+  super off-peak values are 0.
+- APS reports hours it estimated in separate `…Estimated` fields. Usage totals include
+  them; demand and dollar amounts do not.
+- Use Arizona time (`ARIZONA` in `billing.py`), which has no daylight saving, and not the
+  server's time zone.
+- APS posts readings hours or days late and revises recent days. Hourly usage is therefore
+  stored as statistics under the hour it was used, not as an entity.
+- Do not set `state_class: measurement` on energy or money sensors. Home Assistant rejects
+  that combination.
+- Keep requests to APS few: poll hourly, and pause between backfill requests.
+- Update `README.md` when entities, setup or requests to APS change.
+
+## Privacy
+
+This repository is public. Never commit, log or put in a test or example any real
+passwords, tokens, cookies, account or meter numbers, addresses or APS responses. Debug
+logs may show field names, status codes and expiry times, but not the sensitive values.
+
+## Code Review Rules
+
+Focus on problems a user would notice. Ruff already covers style. Flag:
+
+- Credentials, tokens or account details reaching logs, exceptions, entity attributes,
+  statistic names, tests or docs. The existing `account_id` and `premise_address`
+  attributes are known.
+- Sign-in, tokens or passwords sent anywhere except APS's own services over HTTPS.
+- Changes that could cause repeated sign-ins or many more requests to APS.
+- Missing or malformed APS fields that raise an error or turn into a wrong zero.
+- Changed unique IDs or statistic IDs, which lose the user's history.
+- Hourly sums that count a day twice, or go stale after APS revises it.
+- An hourly import failure that makes the normal sensors unavailable.
+- Blocking calls in the event loop.
