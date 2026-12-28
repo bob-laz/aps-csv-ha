@@ -64,11 +64,40 @@ entities use the same coordinator and existing API responses.
   that boundary. The charge comes from the same row. Ties use the first date.
   These figures can lag live meter readings. A posted date change automatically
   recalculates the cycle from the fetched daily history.
+- **Current cycle peak time** is the start of the hour of that peak. APS reports it
+  separately, so it is only shown when both agree on the date. Otherwise it is
+  unknown.
+
+- **Current cycle charges so far** is what APS says this billing cycle has cost through
+  yesterday, with taxes and fees. It is not a forecast of the final bill. It starts
+  again with each cycle, and can go down when APS revises readings. **Current cycle
+  average cost per day** is that amount divided by the days so far. Both are unknown
+  when APS has no estimate, for example at the start of a cycle.
+- **Bill usage change from a year ago** and **Bill charges change from a year ago**
+  compare the last bill with the one whose meter read is closest to a year earlier.
+  A negative value means less than a year ago. The two bills can cover a different
+  number of days or another rate plan. Both are unknown until there is a bill from a
+  year ago. They cover this service, while **Last bill charges** covers the whole
+  account. **Last bill usage** is the kWh of the last bill.
+
+- **Lowest-cost rate plan** is the plan on which your past bills would have cost the
+  least, from APS's own comparison. **Lowest-cost rate plan savings** is how much less
+  that is in total, over all bills APS compared. If you already have that plan, it is
+  0. Past usage does not show how your use would change on another plan.
 
 For automations, save the last processed boundary in a persistent helper.
 Only advance it on a valid, later date. When a bill arrives several days late,
 replay local demand readings since the new boundary before updating the peak.
 Blindly clearing a live tracker at statement arrival can discard an early peak.
+
+### Outages
+
+- **Power outage** (`binary_sensor.aps_usage_power_outage`) shows whether APS reports an
+  outage at your address, checked once per hour, so it can be up to an hour late.
+  What APS answers during an outage has not been seen yet. Any answer that is not clear
+  makes this sensor unknown.
+- **Last power outage** is when the last finished outage began, and **Last power outage
+  duration** how long it lasted. Both are unknown if APS has no past outage.
 
 ### Other entities
 
@@ -78,9 +107,9 @@ Blindly clearing a live tracker at statement arrival can discard an early peak.
 | Statement | Billing days, read type, average temperature, beginning and ending balances, payments, adjustments, corrections, current charges, ready and past-due flags |
 | Payments | New charges, last payment date, late charge date, AutoPay enrollment, withdrawal date and amount, budget billing enrollment |
 | Service | Service start and rate plan effective date |
-| Optional (disabled by default) | Overnight usage, estimated kWh by period, estimated energy charge, total and per-period energy charges |
+| Optional (disabled by default) | Year-ago bill usage and charges, overnight usage, estimated kWh by period, estimated energy charge, total and per-period energy charges |
 
-AutoPay, budget billing, online bill, payment status, and estimated or missing
+AutoPay, budget billing, online bill, payment status, power outage, and estimated or missing
 readings show worded states. Automations use `on` and `off` for them. APS does
 not document what its "ready to view" flag means, so **Online bill** can read
 "Not ready" after a bill has been issued.

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, replace
+from datetime import date, datetime
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -12,7 +12,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import UnitOfEnergy, UnitOfPower, UnitOfTemperature
+from homeassistant.const import UnitOfEnergy, UnitOfPower, UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -278,18 +278,24 @@ def day(key: str, title: str) -> APSDescription:
     return APSDescription(key=key, name=title, device_class=SensorDeviceClass.DATE)
 
 
-def daily_kwh(
-    key: str, title: str, field: str, enabled: bool = False
+def kwh(
+    key: str, title: str, field: str | None = None, enabled: bool = True
 ) -> APSDescription:
     return APSDescription(
         key=key,
-        name=f"Yesterday {title} usage",
+        name=title,
         daily_field=field,
         device_class=SensorDeviceClass.ENERGY,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         entity_registry_enabled_default=enabled,
         suggested_display_precision=2,
     )
+
+
+def daily_kwh(
+    key: str, title: str, field: str, enabled: bool = False
+) -> APSDescription:
+    return kwh(key, f"Yesterday {title} usage", field, enabled)
 
 
 def temperature(key: str, title: str, field: str | None = None) -> APSDescription:
@@ -313,12 +319,29 @@ DETAILS = (
     day("late_payment_charge_date", "Late fee date"),
     day("cycle_peak_date", "Current cycle peak date"),
     APSDescription(
+        key="cycle_peak_time",
+        name="Current cycle peak time",
+        device_class=SensorDeviceClass.TIMESTAMP,
+    ),
+    APSDescription(
+        key="last_outage",
+        name="Last power outage",
+        device_class=SensorDeviceClass.TIMESTAMP,
+    ),
+    APSDescription(
+        key="last_outage_duration",
+        name="Last power outage duration",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+    ),
+    APSDescription(
         key="billing_days",
         name="Last bill length",
         native_unit_of_measurement="d",
     ),
     APSDescription(key="read_type", name="Last meter read type"),
     APSDescription(key="rate_plan", name="Rate plan"),
+    APSDescription(key="lowest_cost_plan", name="Lowest-cost rate plan"),
     APSDescription(
         key="yesterday_demand",
         name="Yesterday on-peak demand",
@@ -343,7 +366,18 @@ DETAILS = (
     money("bill_corrections", "Last bill corrections"),
     money("bill_charges", "Last bill charges"),
     money("bill_ending_balance", "Last bill ending balance"),
+    kwh("last_bill_usage", "Last bill usage"),
+    kwh("year_ago_bill_usage", "Year-ago bill usage", enabled=False),
+    kwh("bill_usage_change", "Bill usage change from a year ago"),
+    replace(
+        money("year_ago_bill_charges", "Year-ago bill charges"),
+        entity_registry_enabled_default=False,
+    ),
+    money("bill_charges_change", "Bill charges change from a year ago"),
+    money("lowest_cost_plan_savings", "Lowest-cost rate plan savings"),
     money("auto_pay_amount", "AutoPay amount"),
+    money("cycle_charges", "Current cycle charges so far"),
+    money("cycle_daily_cost", "Current cycle average cost per day"),
     money("cycle_demand_charge", "Current cycle peak demand charge"),
     money(
         "yesterday_demand_charge", "Yesterday demand charge", "onPeakDemandChargeAmt"
@@ -400,7 +434,7 @@ class APSDetailSensor(APSEntity, SensorEntity):
         self.entity_description = description
 
     @property
-    def native_value(self) -> str | date | float | None:
+    def native_value(self) -> str | date | datetime | float | None:
         data = self.coordinator.data
         description = self.entity_description
         if description.daily_field:

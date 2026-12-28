@@ -15,6 +15,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .api import APSAuthError, APSInvalidCredentials, APSUsageAPI, APSUsageData
 from .billing import parse_date
 from .const import DAYS_OF_HISTORY, DOMAIN, UPDATE_INTERVAL_SECONDS
+from .optional import APSOptionalData
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -28,6 +29,7 @@ class APSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self, hass: HomeAssistant, entry: APSConfigEntry, api: APSUsageAPI
     ) -> None:
         self.api = api
+        self.optional = APSOptionalData(api)
         super().__init__(
             hass,
             _LOGGER,
@@ -54,6 +56,7 @@ class APSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ),
                 None,
             )
+            financial.update(await self.optional.async_update(usage, financial))
             return {"usage": usage, "financial": financial}
         except APSInvalidCredentials as err:
             # Stops polling, so a changed password is not retried until APS locks

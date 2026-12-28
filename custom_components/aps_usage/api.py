@@ -80,12 +80,22 @@ HOURLY_USAGE_URL = "https://mobi.aps.com/ccb-billing/v1/gethourlyusagecharges"
 # Total usage per hour for up to a year. A read, although it is a POST.
 HOURLY_RANGE_URL = "https://mobi.aps.com/customeraccountservices/v1/getsimpleusagedata"
 HOURLY_RANGE_TIMEOUT_SECONDS = 150
+# Demand peak of the billing cycle that contains a date. Also a read.
+PEAK_DEMAND_URL = "https://mobi.aps.com/ccb-billing/v1/getbilledpeakdemandsbydates"
 # The account details in GetAllUserDetails, for a token instead of a web session
 ACCOUNT_DETAILS_URL = (
     "https://mobi.aps.com/customeraccountservices/v1/GetAccountDetails"
 )
 BILL_HISTORY_URL = (
     "https://mobi.aps.com/customerhistoryservices/v1/getbilledusagehistory"
+)
+# Cost of past bills. Also a read, although it is a POST.
+BILL_COSTS_URL = "https://mobi.aps.com/customerhistoryservices/v1/billandbudgetinfo"
+CHARGES_URL = "https://mobi.aps.com/ccb-billing/v1/getestimatedcharges"
+RATE_COMPARE_URL = "https://mobi.aps.com/ccb-billing/v1/getresidentialratecompare"
+OUTAGE_URL = "https://mobi.aps.com/customerworkmgmtadmsservices/v1/getactiveincidents"
+PAST_OUTAGES_URL = (
+    "https://mobi.aps.com/customerworkmgmtadmsservices/v1/getarchivedincidents"
 )
 # Long enough to include the last bill, even if one is late
 BILL_HISTORY_DAYS = 120
@@ -366,6 +376,7 @@ class APSUsageAPI:
         self._premise_id: str | None = None
         self._premise_address: str | None = None
         self._premises: list[dict[str, Any]] = []
+        self._service: dict[str, Any] = {}
 
     # ------------------------------------------------------------------
     # Authentication
@@ -519,6 +530,7 @@ class APSUsageAPI:
         self._sp_id = None
         self._premise_id = None
         self._premise_address = None
+        self._service = {}
 
         for premise in premise_list:
             for sasp in premise.get("sASPDetails", []):
@@ -527,6 +539,7 @@ class APSUsageAPI:
                     continue
                 sa_end = sasp.get("sAEndDate", "")
                 if not sa_end:  # Empty end date = currently active
+                    self._service = sasp
                     self._sa_id = sasp.get("sAID")
                     self._sp_id = sasp.get("sPID")
                     self._premise_id = premise.get("premiseID")
@@ -541,6 +554,7 @@ class APSUsageAPI:
                 for sasp in premise.get("sASPDetails", []):
                     if not sasp.get("sAID"):
                         continue
+                    self._service = sasp
                     self._sa_id = sasp.get("sAID")
                     self._sp_id = sasp.get("sPID")
                     self._premise_id = premise.get("premiseID")
@@ -673,6 +687,128 @@ class APSUsageAPI:
             ),
             "hourlyUsageDetail",
         )
+
+    async def get_peak_demand(self, day: date) -> list[Any]:
+        """Fetch the demand peak of the billing cycle that contains a day."""
+        if not self._service.get("meterBadgeNumber"):
+            raise APSApiError("no meter number")
+        status, data = await self._read(
+            PEAK_DEMAND_URL,
+            body={
+                "GetPeakDemandByDatesRequest": {
+                    "displayType": "D",
+                    "accountId": self._account_id or "",
+                    "dateAndMeters": [
+                        {
+                            "billingDate": day.isoformat(),
+                            "meterbadgenumber": self._service["meterBadgeNumber"],
+                        }
+                    ],
+                }
+            },
+        )
+        return _rows(_unwrap(status, data), "peakDemands")
+
+    async def get_bill_usage(self, start: date, end: date) -> list[Any]:
+        """Fetch the usage of past bills."""
+        status, data = await self._read(
+            BILL_HISTORY_URL, params=self._bill_history_params(start, end)
+        )
+        return _rows(
+            _unwrap(
+                status,
+                data,
+                "getBilledUsageHistoryResponse",
+                "getBilledUsageHistoryRes",
+            ),
+            "bills",
+        )
+
+    async def get_bill_costs(self, start: date, end: date) -> list[Any]:
+        """Fetch the cost of past bills."""
+        status, data = await self._read(
+            BILL_COSTS_URL,
+            body={
+                "getBillAndBudgetInfoRequest": {
+                    "accountId": self._account_id or "",
+                    "personId": self._profile.get("PersonId") or "",
+                    "emailAddress": self._email or "",
+                    "userName": self._username,
+                    "cssUser": CSS_USER,
+                    "startDate": start.isoformat(),
+                    "endDate": end.isoformat(),
+                    "saIdList": [{"saId": self._sa_id or ""}],
+                }
+            },
+        )
+        return _rows(
+            _unwrap(
+                status, data, "getBillAndBudgetInfoResponse", "getBillAndBudgetInfoRes"
+            ),
+            "bills",
+        )
+
+    async def get_rate_comparison(self) -> dict[str, Any]:
+        """Fetch what past bills would have cost on other rate plans."""
+        status, data = await self._read(
+            RATE_COMPARE_URL,
+            params={
+                "account-id": self._account_id or "",
+                "service-agreement-id": self._sa_id or "",
+                "user-name": self._profile.get("userId") or self._username,
+            },
+        )
+        return _unwrap(
+            status,
+            data,
+            "getResidentialRateCompareResponse",
+            "getResidentialRateCompareRes",
+        )
+
+    async def get_charges(self) -> dict[str, Any]:
+        """Fetch what the open billing cycle has cost so far."""
+        status, data = await self._read(
+            CHARGES_URL,
+            params={
+                "account-id": self._account_id or "",
+                "email-address": self._email or "",
+                "user-name": self._username,
+                "sa-id": self._sa_id or "",
+                "css-user": CSS_USER,
+            },
+        )
+        return _unwrap(
+            status, data, "getEstimatedChargesResponse", "getEstimatedChargesRes"
+        )
+
+    async def get_outage(self) -> tuple[int, Any]:
+        """Ask for a current outage. HTTP 400 is the normal answer without one."""
+        if not self._sp_id:
+            raise APSApiError("no service point")
+        return await self._read(OUTAGE_URL, params={"mRID": self._sp_id})
+
+    async def get_past_outages(self) -> tuple[int, Any]:
+        """Ask for the outages since service began."""
+        start = parse_date(self._service.get("sAStartDate"))
+        if not self._sp_id or not start:
+            raise APSApiError("no service point or start of service")
+        return await self._read(
+            PAST_OUTAGES_URL,
+            params={
+                "mRID": self._sp_id,
+                "sAStartDateTime": f"{start.isoformat()}T00:00:00-07:00",
+            },
+        )
+
+    def _bill_history_params(self, start: date, end: date) -> dict[str, str]:
+        return {
+            "css-user": CSS_USER,
+            "user-name": self._username,
+            "account-id": self._account_id or "",
+            "start-date": start.isoformat(),
+            "end-date": end.isoformat(),
+            "sa-id": self._sa_id or "",
+        }
 
     async def _get_usage(self, url: str, **dates: str) -> dict[str, Any]:
         """Query a usage endpoint for the active service."""
@@ -867,14 +1003,7 @@ class APSUsageAPI:
         today = datetime.now(ARIZONA).date()
         data = await self._get(
             BILL_HISTORY_URL,
-            {
-                "css-user": CSS_USER,
-                "user-name": self._username,
-                "account-id": self._account_id or "",
-                "start-date": (today - timedelta(days=BILL_HISTORY_DAYS)).isoformat(),
-                "end-date": today.isoformat(),
-                "sa-id": self._sa_id,
-            },
+            self._bill_history_params(today - timedelta(days=BILL_HISTORY_DAYS), today),
         )
         history = (data.get("getBilledUsageHistoryResponse") or {}).get(
             "getBilledUsageHistoryRes"
