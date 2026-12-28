@@ -11,6 +11,8 @@ from .const import DOMAIN
 class APSEntity(CoordinatorEntity[APSDataCoordinator]):
     """Use the existing entry-scoped IDs without publishing a meter serial."""
 
+    _attr_has_entity_name = True
+
     def __init__(
         self, coordinator: APSDataCoordinator, entry: ConfigEntry, key: str
     ) -> None:

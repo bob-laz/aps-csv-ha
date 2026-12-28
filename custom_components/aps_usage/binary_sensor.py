@@ -13,16 +13,29 @@ from .billing import flag
 from .const import DOMAIN
 from .entity import APSEntity
 
+# States are worded in strings.json. Automations still see on and off.
 FLAGS = (
-    BinarySensorEntityDescription(key="auto_pay", name="APS AutoPay enrolled"),
-    BinarySensorEntityDescription(key="budget_billing", name="APS Budget billing"),
-    BinarySensorEntityDescription(key="bill_ready", name="APS Bill ready"),
-    BinarySensorEntityDescription(key="bill_past_due", name="APS Bill past due"),
     BinarySensorEntityDescription(
-        key="hasEstimatedData", name="APS Yesterday estimated data"
+        key="auto_pay", translation_key="auto_pay", name="AutoPay"
     ),
     BinarySensorEntityDescription(
-        key="hasMissingData", name="APS Yesterday missing data"
+        key="budget_billing", translation_key="budget_billing", name="Budget billing"
+    ),
+    BinarySensorEntityDescription(
+        key="bill_ready", translation_key="bill_ready", name="Online bill"
+    ),
+    BinarySensorEntityDescription(
+        key="bill_past_due", translation_key="bill_past_due", name="Payment status"
+    ),
+    BinarySensorEntityDescription(
+        key="hasEstimatedData",
+        translation_key="estimated_data",
+        name="Yesterday estimated readings",
+    ),
+    BinarySensorEntityDescription(
+        key="hasMissingData",
+        translation_key="missing_data",
+        name="Yesterday missing readings",
     ),
 )
 

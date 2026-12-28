@@ -11,42 +11,42 @@ A custom Home Assistant integration for **Arizona Public Service (APS)** custome
 ## Sensors
 
 One **APS Usage** service device groups the entities for each configured entry.
-The original eight sensors retain their entry-scoped unique IDs. Existing
-installations can keep their entity IDs, history and dashboard references.
-New installs on recent Home Assistant versions put the device name in front of
-every entity ID, such as `sensor.aps_usage_aps_yesterday_kwh`. Entities added
-after the original eight use that form on upgraded installs too. Check the
-device's entity list for the exact IDs. The original sensors, with the IDs that
-upgraded installs keep:
+Entity IDs follow the entity names with the device name in front, such as
+`sensor.aps_usage_last_meter_read_date`.
+
+Home Assistant keeps existing entity IDs when an integration updates. To get
+the IDs below on an older install, delete the APS Usage entry and add it again,
+then update any dashboards, automations and templates that use the old IDs.
+The new entities start without the old ones' history.
 
 | Sensor | Entity ID | Unit | Description |
 |--------|-----------|------|-------------|
-| Yesterday kWh | `sensor.aps_yesterday_kwh` | kWh | Prior day's total electricity usage |
-| Yesterday On-Peak kWh | `sensor.aps_yesterday_on_peak_kwh` | kWh | Prior day's on-peak (4–7 PM weekdays) usage |
-| Yesterday Off-Peak kWh | `sensor.aps_yesterday_off_peak_kwh` | kWh | Prior day's off-peak usage |
-| Current Billing Cycle kWh | `sensor.aps_current_billing_cycle_kwh` | kWh | Total kWh since current billing cycle started |
-| 30-Day kWh | `sensor.aps_30_day_kwh` | kWh | Rolling 30-day energy total |
-| Current Balance | `sensor.aps_current_balance` | USD | Outstanding bill amount |
-| Bill Due Date | `sensor.aps_bill_due_date` | date | Next payment due date |
-| Last Payment | `sensor.aps_last_payment` | USD | Most recent payment amount |
+| Yesterday usage | `sensor.aps_usage_yesterday_usage` | kWh | Prior day's total electricity usage |
+| Yesterday on-peak usage | `sensor.aps_usage_yesterday_on_peak_usage` | kWh | Prior day's on-peak (4–7 PM weekdays) usage |
+| Yesterday off-peak usage | `sensor.aps_usage_yesterday_off_peak_usage` | kWh | Prior day's off-peak usage |
+| Current cycle usage | `sensor.aps_usage_current_cycle_usage` | kWh | Total kWh since current billing cycle started |
+| Last 30 days usage | `sensor.aps_usage_last_30_days_usage` | kWh | Rolling 30-day energy total |
+| Current balance | `sensor.aps_usage_current_balance` | USD | Outstanding bill amount |
+| Bill due date | `sensor.aps_usage_bill_due_date` | date | Next payment due date |
+| Last payment amount | `sensor.aps_usage_last_payment_amount` | USD | Most recent payment amount |
 
 APS polls hourly. Daily readings can be incomplete or revised. The additional
 entities use the same coordinator and existing API responses.
 
 ### Billing dates and demand
 
-- **APS Bill segment end date** (`sensor.aps_usage_aps_bill_segment_end_date`) reports the
+- **Last meter read date** (`sensor.aps_usage_last_meter_read_date`) reports the
   latest posted meter-read boundary for the active service agreement and
   service point. No yearly schedule or fixed day of the month is needed.
   This date can arrive after the read. APS did not supply the next scheduled
   read in the responses tested.
-- **APS Last bill date** and **APS Last billing period days** describe the
+- **Last bill date** and **Last bill length** describe the
   latest account statement. The integration requires a unique active service
   match and rejects future dates. A bill can be issued up to 14 days after the
   meter read. For a single service, a longer gap means the posted read is out
   of date, so the boundary is unknown. Account-wide amounts can cover multiple
   services.
-- **Current billing cycle kWh** includes reported daily usage from the
+- **Current cycle usage** includes reported daily usage from the
   confirmed boundary date onward. This is an estimate at daily resolution.
   The precise meter-read hour and a pending bill can affect reconciliation.
   A missing boundary or a boundary before the available history produces
@@ -72,6 +72,11 @@ Blindly clearing a live tracker at statement arrival can discard an early peak.
 | Service | Service start and rate plan effective date |
 | Optional (disabled by default) | Overnight usage, estimated kWh by period, estimated energy charge, total and per-period energy charges |
 
+AutoPay, budget billing, online bill, payment status, and estimated or missing
+readings show worded states. Automations use `on` and `off` for them. APS does
+not document what its "ready to view" flag means, so **Online bill** can read
+"Not ready" after a bill has been issued.
+
 Use the device's entity list to enable optional fields when APS supplies them.
 Blank values remain unknown. Zero is a reading, except for the last bill's
 average temperature, where APS sends 0 when it has no value. Yesterday uses the previous
@@ -83,7 +88,7 @@ are estimates and should not be summed across days.
 
 ## Requirements
 
-- Home Assistant **2023.1** or newer
+- Home Assistant **2026.2** or newer
 - An active **APS.com account** (aps.com login credentials)
 - Nothing extra to install: the `cryptography` package it uses ships with Home Assistant
 
@@ -123,13 +128,7 @@ An existing HACS install moves to the Marketplace by itself when you upgrade to 
    ```
    config/
    └── custom_components/
-       └── aps_usage/
-           ├── __init__.py
-           ├── api.py
-           ├── config_flow.py
-           ├── const.py
-           ├── manifest.json
-           └── sensor.py
+       └── aps_usage/   (all files)
    ```
 3. **Restart Home Assistant.**
 4. Follow [Configuration](#configuration) below.
@@ -137,10 +136,9 @@ An existing HACS install moves to the Marketplace by itself when you upgrade to 
 > **Tip:** If you have SSH or terminal access to your HA host, you can install with two commands:
 > ```bash
 > mkdir -p /config/custom_components/aps_usage
-> for f in __init__.py api.py config_flow.py const.py manifest.json sensor.py; do
->   curl -sL "https://raw.githubusercontent.com/Conexo-Casa/aps-csv-ha/main/custom_components/aps_usage/$f" \
->     -o "/config/custom_components/aps_usage/$f"
-> done
+> curl -sL https://github.com/bob-laz/aps-csv-ha/archive/refs/heads/main.tar.gz \
+>   | tar xz -C /config/custom_components/aps_usage --strip-components=3 \
+>     aps-csv-ha-main/custom_components/aps_usage
 > ```
 > Then restart HA.
 
@@ -159,14 +157,34 @@ The integration will authenticate, auto-detect your active service agreement, an
 
 ---
 
+## Hourly Usage History
+
+The integration also imports APS's hourly readings into Home Assistant's
+long-term statistics, stored under the hour the energy was used. They are
+statistics, not entities: find them by name in a statistics graph card or in the
+Energy dashboard's statistic picker.
+
+- APS hourly usage
+- APS hourly on-peak usage
+- APS hourly off-peak usage
+- APS hourly super off-peak usage
+
+A period your plan never reports is left out. The first import covers 30 days and
+makes one request per day of usage. After that, new days are added as APS posts
+them, and the last three days are read again when APS changes a daily total. Hours
+missing from a partial day are stored as 0 until APS fills them in.
+
+In the Energy dashboard, use either the total or the separate periods, and do not
+add them next to another meter that measures the same usage: it would be counted
+twice.
+
 ## Energy Dashboard
 
 Use the current billing cycle kWh sensor for a resetting total. A change to
 the initial cycle selection can show up as a reset in long-term statistics.
 Yesterday, rolling totals, balances and individual payments are snapshots.
 They have no measurement state class because Home Assistant rejects that class
-for energy and monetary sensors. The entity IDs and recorded state history
-are preserved. For an existing install, review statistics before using
+for energy and monetary sensors. For an existing install, review statistics before using
 corrected cycle totals in long-term energy reports.
 
 ---
@@ -183,14 +201,14 @@ All energy sensors carry these extra attributes:
 | `latest_data_date` | `2026-05-13` | Date of most recent data |
 | `bill_cycle_start` | `2026-04-09` | Start of current billing cycle |
 
-`sensor.aps_current_billing_cycle_kwh` also includes:
+`sensor.aps_usage_current_cycle_usage` also includes:
 
 | Attribute | Example | Description |
 |-----------|---------|-------------|
 | `bill_cycle_dates` | `["2026-03-10", "2026-04-09"]` | Diagnostic dates in APS response order. May include non-billing markers. |
 | `rate_plan` | `R3-47` | APS rate plan code |
 
-### Balance Sensor (`sensor.aps_current_balance`)
+### Balance Sensor (`sensor.aps_usage_current_balance`)
 
 | Attribute | Example | Description |
 |-----------|---------|-------------|
@@ -201,7 +219,7 @@ All energy sensors carry these extra attributes:
 | `last_payment_amount` | `303.52` | Most recent payment |
 | `last_payment_date` | `04-30-2026` | Date of last payment |
 
-### Last Payment Sensor (`sensor.aps_last_payment`)
+### Last Payment Sensor (`sensor.aps_usage_last_payment_amount`)
 
 | Attribute | Example | Description |
 |-----------|---------|-------------|
@@ -218,21 +236,21 @@ Here is a minimal Lovelace configuration to display your APS data:
 type: entities
 title: APS Energy
 entities:
-  - entity: sensor.aps_yesterday_kwh
+  - entity: sensor.aps_usage_yesterday_usage
     name: Yesterday
-  - entity: sensor.aps_current_billing_cycle_kwh
+  - entity: sensor.aps_usage_current_cycle_usage
     name: This Billing Cycle
-  - entity: sensor.aps_30_day_kwh
+  - entity: sensor.aps_usage_last_30_days_usage
     name: Last 30 Days
-  - entity: sensor.aps_yesterday_on_peak_kwh
+  - entity: sensor.aps_usage_yesterday_on_peak_usage
     name: On-Peak (Yesterday)
-  - entity: sensor.aps_yesterday_off_peak_kwh
+  - entity: sensor.aps_usage_yesterday_off_peak_usage
     name: Off-Peak (Yesterday)
-  - entity: sensor.aps_current_balance
+  - entity: sensor.aps_usage_current_balance
     name: Current Balance
-  - entity: sensor.aps_bill_due_date
+  - entity: sensor.aps_usage_bill_due_date
     name: Due Date
-  - entity: sensor.aps_last_payment
+  - entity: sensor.aps_usage_last_payment_amount
     name: Last Payment
 ```
 
@@ -290,9 +308,11 @@ This integration was reverse-engineered from the APS website (`aps.com`) and the
   ```
   Query parameters: `action=read`, `accountNumber`, `userName`, `emailAddress`, `sAID` (Service Agreement ID), `spId` (Service Point ID), `startDate`, `endDate`, `cSSUser=APSCOM`
 
-- The **active service agreement** is identified from `getSASPListByAccountID` as the entry with an empty `sAEndDate` field.
+- The **active service agreement** is identified from `getSASPListByAccountID` as the entry with an agreement ID and an empty `sAEndDate` field. Solar production meters have no agreement ID and are skipped.
 
 - The response contains a `series` array (one entry per day) with `totalUsage`, `onPeakUsage`, `offPeakUsage`, temperature, and charge amounts, plus `billCycleDates` (unverified chart markers).
+
+- Hourly readings come from `gethourlyusagecharges` on the same host, which takes a single `date`.
 
 ### Financial Data
 - Extracted directly from the `GetAllUserDetails` response — `getAccountFinancialDetails` contains `currentBalance`, `dueDt`, `lastPayAmt`, `lastPayDt`, and `newCharges`. No additional API call is needed.
@@ -311,7 +331,7 @@ This integration was reverse-engineered from the APS website (`aps.com`) and the
 ## Testing
 
 Run `python -m unittest discover -s tests -v` in an environment with Home Assistant
-installed. The tests use synthetic responses and require no APS login. For a registry test with Home Assistant 2026.2.3 (Python 3.13) or 2026.12.3 (Python 3.14), run `PYTHONPATH=. python tests/registry_smoke.py`. It uses a temporary directory, mocks the APS API, and verifies a renamed entity survives reload.
+installed. The tests use synthetic responses and require no APS login. For a registry test with Home Assistant 2026.2.3 (Python 3.13) or 2026.12.3 (Python 3.14), run `PYTHONPATH=. python tests/registry_smoke.py`. It uses a temporary directory, mocks the APS API, and verifies a renamed entity survives reload. `PYTHONPATH=. python tests/statistics_smoke.py` checks the hourly import against a temporary recorder database.
 
 ## Contributing
 
@@ -319,6 +339,12 @@ Pull requests are welcome! When reporting a bug, please include:
 1. Your Home Assistant version (`Settings → About`)
 2. The integration version
 3. Relevant log entries (with **all credentials and account numbers redacted**)
+
+## Credits
+
+The hourly import builds on work by
+[anuroopranghat](https://github.com/anuroopranghat/aps-csv-ha) and
+[damianharouff](https://github.com/damianharouff/aps-csv-ha).
 
 ---
 

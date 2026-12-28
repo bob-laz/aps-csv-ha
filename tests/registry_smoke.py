@@ -15,6 +15,8 @@ import test_billing as t
 from homeassistant import bootstrap, config_entries, core, loader, setup
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.recorder import async_initialize_recorder
+from homeassistant.util import slugify
 
 from custom_components.aps_usage.api import APSUsageAPI
 
@@ -28,6 +30,7 @@ async def main():
         hass.config_entries = config_entries.ConfigEntries(hass, {})
         await loader.async_get_custom_components(hass)
         await bootstrap.async_load_base_functionality(hass)
+        async_initialize_recorder(hass)
         e = config_entries.ConfigEntry(
             version=1,
             minor_version=1,
@@ -58,6 +61,9 @@ async def main():
                 APSUsageAPI,
                 "get_daily_usage",
                 new=AsyncMock(side_effect=lambda *_: t.usage_data()),
+            ),
+            patch.object(
+                APSUsageAPI, "get_hourly_usage", new=AsyncMock(return_value={})
             ),
             patch.object(
                 APSUsageAPI,
@@ -97,7 +103,16 @@ async def main():
                     t.binary_sensor.FLAGS
                 )
                 assert len({x.device_id for x in entities}) == 1
-                assert hass.states.get("sensor.original_label") is not None
+                original = hass.states.get("sensor.original_label")
+                assert original is not None
+                assert original.name == "APS Usage Yesterday usage", original.name
+                names = [entity.original_name for entity in entities]
+                assert len(set(names)) == len(names)
+                assert not [name for name in names if name.startswith("APS")]
+                for entity in entities:
+                    if entity.entity_id != "sensor.original_label":
+                        expected = slugify(f"APS Usage {entity.original_name}")
+                        assert entity.entity_id == f"{entity.domain}.{expected}"
                 if not i:
                     assert await hass.config_entries.async_reload(e.entry_id)
                     await hass.async_block_till_done()

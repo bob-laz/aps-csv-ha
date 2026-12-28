@@ -46,6 +46,7 @@ USER_DETAILS_URL = f"{SITECORE_BASE}/api/sitecore/sitecorereactapi/GetAllUserDet
 
 # mobi.aps.com — daily usage charges (GET with query params, discovered from Dashboard.js)
 DAILY_USAGE_URL = "https://mobi.aps.com/ccb-billing/v1/getdailyusagecharges"
+HOURLY_USAGE_URL = "https://mobi.aps.com/ccb-billing/v1/gethourlyusagecharges"
 
 # CSS_USER constant from Accounts/Dashboard.js bundle
 CSS_USER = "APSCOM"
@@ -363,6 +364,9 @@ class APSUsageAPI:
 
         for premise in premise_list:
             for sasp in premise.get("sASPDetails", []):
+                # Solar production meters have no agreement ID and no end date.
+                if not sasp.get("sAID"):
+                    continue
                 sa_end = sasp.get("sAEndDate", "")
                 if not sa_end:  # Empty end date = currently active
                     self._sa_id = sasp.get("sAID")
@@ -377,6 +381,8 @@ class APSUsageAPI:
             # Fallback: take first SASP regardless of end date
             for premise in premise_list:
                 for sasp in premise.get("sASPDetails", []):
+                    if not sasp.get("sAID"):
+                        continue
                     self._sa_id = sasp.get("sAID")
                     self._sp_id = sasp.get("sPID")
                     self._premise_id = premise.get("premiseID")
@@ -414,6 +420,31 @@ class APSUsageAPI:
         Returns:
             APSUsageData with daily series and billing cycle info.
         """
+        end_dt = datetime.now(ARIZONA)
+        start_dt = end_dt - timedelta(days=days)
+        data = await self._get_usage(
+            DAILY_USAGE_URL,
+            startDate=start_dt.strftime("%Y-%m-%d"),
+            endDate=end_dt.strftime("%Y-%m-%d"),
+        )
+
+        return APSUsageData(
+            series=data.get("series") or [],
+            today=end_dt.date(),
+            bill_cycle_dates=data.get("billCycleDates") or [],
+            account_id=self._account_id or "",
+            sa_id=self._sa_id,
+            sp_id=self._sp_id,
+            premise_id=self._premise_id or "",
+            premise_address=self._premise_address or "",
+        )
+
+    async def get_hourly_usage(self, day: date) -> dict[str, Any]:
+        """Fetch one day's hourly readings."""
+        return await self._get_usage(HOURLY_USAGE_URL, date=day.isoformat())
+
+    async def _get_usage(self, url: str, **dates: str) -> dict[str, Any]:
+        """Query a usage endpoint, signing in again once if APS refuses the token."""
         await self._ensure_authenticated()
 
         if not self._sa_id or not self._sp_id:
@@ -422,9 +453,6 @@ class APSUsageAPI:
                 "Cannot fetch usage data without a valid SA/SP."
             )
 
-        end_dt = datetime.now(ARIZONA)
-        start_dt = end_dt - timedelta(days=days)
-
         params = {
             "action": "read",
             "accountNumber": self._account_id or "",
@@ -432,15 +460,11 @@ class APSUsageAPI:
             "emailAddress": self._email or "",
             "sAID": self._sa_id,
             "spId": self._sp_id,
-            "startDate": start_dt.strftime("%Y-%m-%d"),
-            "endDate": end_dt.strftime("%Y-%m-%d"),
+            **dates,
             "cSSUser": CSS_USER,
         }
-
-        url = f"{DAILY_USAGE_URL}?{urllib.parse.urlencode(params)}"
-
-        _LOGGER.debug("APS: Fetching daily usage")
-
+        _LOGGER.debug("APS: Fetching %s %s", url.rpartition("/")[2], dates)
+        url = f"{url}?{urllib.parse.urlencode(params)}"
         headers = {
             "Accept": "application/json, text/plain, */*",
             "Authorization": f"Bearer {self._b2c_access_token}",
@@ -465,17 +489,9 @@ class APSUsageAPI:
                     data = await resp.json(content_type=None)
         except aiohttp.ClientError as err:
             raise APSApiError("Failed to retrieve APS usage") from err
-
-        return APSUsageData(
-            series=data.get("series") or [],
-            today=end_dt.date(),
-            bill_cycle_dates=data.get("billCycleDates") or [],
-            account_id=self._account_id or "",
-            sa_id=self._sa_id,
-            sp_id=self._sp_id,
-            premise_id=self._premise_id or "",
-            premise_address=self._premise_address or "",
-        )
+        if not isinstance(data, dict):
+            raise APSApiError("Invalid APS usage response")
+        return data
 
     async def get_financial_data(self) -> dict[str, Any]:
         """Return financial data extracted from GetAllUserDetails.

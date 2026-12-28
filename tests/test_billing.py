@@ -5,6 +5,7 @@ import json
 import unittest
 from datetime import date, datetime
 from http.cookies import SimpleCookie
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -26,6 +27,12 @@ TODAY = date(2027, 2, 24)
 def device_ids(entity):
     info = entity.device_info
     return info["identifiers"] if isinstance(info, dict) else info.identifiers
+
+
+def defined_name(entity):
+    """Translated names need a platform; registry_smoke.py checks the real ones."""
+    description = getattr(entity, "entity_description", None)
+    return description.name if description else entity._attr_name
 
 
 def service(end="2027-02-08", **kw):
@@ -302,7 +309,7 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(by_id), len(sensors))
         for entity in sensors:
             self.assertEqual(device_ids(entity), {(DOMAIN, "demo")})
-            self.assertTrue(entity.name)
+            self.assertTrue(defined_name(entity))
             self.assertTrue(entity.available)
             if isinstance(entity, sensor.SensorEntity):
                 _ = entity.native_value
@@ -342,6 +349,19 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
         coordinator.last_update_success = False
         self.assertTrue(all(not e.available for e in sensors))
 
+    async def test_every_flag_has_worded_states(self):
+        root = Path(binary_sensor.__file__).parent
+        strings = json.loads((root / "strings.json").read_text())
+        english = json.loads((root / "translations" / "en.json").read_text())
+        self.assertEqual(strings, english)
+        worded = strings["entity"]["binary_sensor"]
+        self.assertEqual(
+            {flag.translation_key: flag.name for flag in binary_sensor.FLAGS},
+            {key: value["name"] for key, value in worded.items()},
+        )
+        for value in worded.values():
+            self.assertEqual(set(value["state"]), {"on", "off"})
+
     async def test_two_config_entries_never_share_devices(self):
         ids = set()
         for key in ("one", "two"):
@@ -365,7 +385,7 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
                     _ = e.native_value
                 else:
                     _ = e.is_on
-            self.assertEqual(len({e.name for e in entities}), len(entities))
+            self.assertEqual(len({defined_name(e) for e in entities}), len(entities))
 
     async def test_account_switch_and_invalid_refresh(self):
         api = APSUsageAPI(MagicMock(), "example", "example")
@@ -441,10 +461,14 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
         entry = SimpleNamespace(
-            entry_id="demo", data={"username": "test", "password": "example"}
+            entry_id="demo",
+            data={"username": "test", "password": "example"},
+            async_on_unload=MagicMock(),
+            async_create_background_task=MagicMock(),
         )
         with (
             patch("custom_components.aps_usage.async_get_clientsession"),
+            patch("custom_components.aps_usage.APSStatistics", MagicMock()),
             patch("custom_components.aps_usage.APSDataCoordinator") as make,
         ):
             for _ in range(2):
