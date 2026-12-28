@@ -485,14 +485,15 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
             patch("custom_components.aps_usage.APSDataCoordinator") as make,
         ):
             for _ in range(2):
-                make.return_value.async_config_entry_first_refresh = AsyncMock()
+                coordinator = make.return_value = MagicMock()
+                coordinator.async_config_entry_first_refresh = AsyncMock()
                 self.assertTrue(await async_setup_entry(hass, entry))
-                make.return_value.async_config_entry_first_refresh.assert_awaited_once()
+                coordinator.async_config_entry_first_refresh.assert_awaited_once()
                 self.assertEqual(
                     hass.config_entries.async_forward_entry_setups.await_args.args[1],
                     [Platform.SENSOR, Platform.BINARY_SENSOR],
                 )
-                self.assertIs(entry.runtime_data, make.return_value)
+                self.assertIs(entry.runtime_data, coordinator)
                 self.assertTrue(await async_unload_entry(hass, entry))
                 self.assertEqual(
                     hass.config_entries.async_unload_platforms.await_args.args[1],
