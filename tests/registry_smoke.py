@@ -15,6 +15,7 @@ import test_billing as t
 from homeassistant import bootstrap, config_entries, core, loader, setup
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import slugify
 
 from custom_components.aps_usage.api import APSUsageAPI
 
@@ -103,7 +104,10 @@ async def main():
                 names = [entity.original_name for entity in entities]
                 assert len(set(names)) == len(names)
                 assert not [name for name in names if name.startswith("APS")]
-                assert hass.states.get("sensor.aps_usage_last_meter_read_date")
+                for entity in entities:
+                    if entity.entity_id != "sensor.original_label":
+                        expected = slugify(f"APS Usage {entity.original_name}")
+                        assert entity.entity_id == f"{entity.domain}.{expected}"
                 if not i:
                     assert await hass.config_entries.async_reload(e.entry_id)
                     await hass.async_block_till_done()

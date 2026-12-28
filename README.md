@@ -11,23 +11,24 @@ A custom Home Assistant integration for **Arizona Public Service (APS)** custome
 ## Sensors
 
 One **APS Usage** service device groups the entities for each configured entry.
-The original eight sensors retain their entry-scoped unique IDs. Existing
-installations can keep their entity IDs, history and dashboard references.
-Updating changes entity names but not existing entity IDs. New entities get the
-device name in front, such as `sensor.aps_usage_last_meter_read_date`. Check the
-device's entity list for the exact IDs. The original sensors, with the IDs that
-upgraded installs keep:
+Entity IDs follow the entity names with the device name in front, such as
+`sensor.aps_usage_last_meter_read_date`.
+
+Home Assistant keeps existing entity IDs when an integration updates. To get
+the IDs below on an older install, delete the APS Usage entry and add it again,
+then update any dashboards, automations and templates that use the old IDs.
+The new entities start without the old ones' history.
 
 | Sensor | Entity ID | Unit | Description |
 |--------|-----------|------|-------------|
-| Yesterday usage | `sensor.aps_yesterday_kwh` | kWh | Prior day's total electricity usage |
-| Yesterday on-peak usage | `sensor.aps_yesterday_on_peak_kwh` | kWh | Prior day's on-peak (4–7 PM weekdays) usage |
-| Yesterday off-peak usage | `sensor.aps_yesterday_off_peak_kwh` | kWh | Prior day's off-peak usage |
-| Current cycle usage | `sensor.aps_current_billing_cycle_kwh` | kWh | Total kWh since current billing cycle started |
-| Last 30 days usage | `sensor.aps_30_day_kwh` | kWh | Rolling 30-day energy total |
-| Current balance | `sensor.aps_current_balance` | USD | Outstanding bill amount |
-| Bill due date | `sensor.aps_bill_due_date` | date | Next payment due date |
-| Last payment amount | `sensor.aps_last_payment` | USD | Most recent payment amount |
+| Yesterday usage | `sensor.aps_usage_yesterday_usage` | kWh | Prior day's total electricity usage |
+| Yesterday on-peak usage | `sensor.aps_usage_yesterday_on_peak_usage` | kWh | Prior day's on-peak (4–7 PM weekdays) usage |
+| Yesterday off-peak usage | `sensor.aps_usage_yesterday_off_peak_usage` | kWh | Prior day's off-peak usage |
+| Current cycle usage | `sensor.aps_usage_current_cycle_usage` | kWh | Total kWh since current billing cycle started |
+| Last 30 days usage | `sensor.aps_usage_last_30_days_usage` | kWh | Rolling 30-day energy total |
+| Current balance | `sensor.aps_usage_current_balance` | USD | Outstanding bill amount |
+| Bill due date | `sensor.aps_usage_bill_due_date` | date | Next payment due date |
+| Last payment amount | `sensor.aps_usage_last_payment_amount` | USD | Most recent payment amount |
 
 APS polls hourly. Daily readings can be incomplete or revised. The additional
 entities use the same coordinator and existing API responses.
@@ -169,8 +170,7 @@ Use the current billing cycle kWh sensor for a resetting total. A change to
 the initial cycle selection can show up as a reset in long-term statistics.
 Yesterday, rolling totals, balances and individual payments are snapshots.
 They have no measurement state class because Home Assistant rejects that class
-for energy and monetary sensors. The entity IDs and recorded state history
-are preserved. For an existing install, review statistics before using
+for energy and monetary sensors. For an existing install, review statistics before using
 corrected cycle totals in long-term energy reports.
 
 ---
@@ -187,14 +187,14 @@ All energy sensors carry these extra attributes:
 | `latest_data_date` | `2026-05-13` | Date of most recent data |
 | `bill_cycle_start` | `2026-04-09` | Start of current billing cycle |
 
-`sensor.aps_current_billing_cycle_kwh` also includes:
+`sensor.aps_usage_current_cycle_usage` also includes:
 
 | Attribute | Example | Description |
 |-----------|---------|-------------|
 | `bill_cycle_dates` | `["2026-03-10", "2026-04-09"]` | Diagnostic dates in APS response order. May include non-billing markers. |
 | `rate_plan` | `R3-47` | APS rate plan code |
 
-### Balance Sensor (`sensor.aps_current_balance`)
+### Balance Sensor (`sensor.aps_usage_current_balance`)
 
 | Attribute | Example | Description |
 |-----------|---------|-------------|
@@ -205,7 +205,7 @@ All energy sensors carry these extra attributes:
 | `last_payment_amount` | `303.52` | Most recent payment |
 | `last_payment_date` | `04-30-2026` | Date of last payment |
 
-### Last Payment Sensor (`sensor.aps_last_payment`)
+### Last Payment Sensor (`sensor.aps_usage_last_payment_amount`)
 
 | Attribute | Example | Description |
 |-----------|---------|-------------|
@@ -222,21 +222,21 @@ Here is a minimal Lovelace configuration to display your APS data:
 type: entities
 title: APS Energy
 entities:
-  - entity: sensor.aps_yesterday_kwh
+  - entity: sensor.aps_usage_yesterday_usage
     name: Yesterday
-  - entity: sensor.aps_current_billing_cycle_kwh
+  - entity: sensor.aps_usage_current_cycle_usage
     name: This Billing Cycle
-  - entity: sensor.aps_30_day_kwh
+  - entity: sensor.aps_usage_last_30_days_usage
     name: Last 30 Days
-  - entity: sensor.aps_yesterday_on_peak_kwh
+  - entity: sensor.aps_usage_yesterday_on_peak_usage
     name: On-Peak (Yesterday)
-  - entity: sensor.aps_yesterday_off_peak_kwh
+  - entity: sensor.aps_usage_yesterday_off_peak_usage
     name: Off-Peak (Yesterday)
-  - entity: sensor.aps_current_balance
+  - entity: sensor.aps_usage_current_balance
     name: Current Balance
-  - entity: sensor.aps_bill_due_date
+  - entity: sensor.aps_usage_bill_due_date
     name: Due Date
-  - entity: sensor.aps_last_payment
+  - entity: sensor.aps_usage_last_payment_amount
     name: Last Payment
 ```
 
