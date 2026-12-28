@@ -359,6 +359,40 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(api._sa_id, "a")
         self.assertEqual(data["rate_plan_start"], date(2025, 5, 1))
 
+    async def test_timeout_asks_once_for_half_the_days(self):
+        def requested(api):
+            return [
+                call.args[0].partition("startDate=")[2][:10]
+                for call in api._session.get.call_args_list
+            ]
+
+        def ago(days):
+            return (TODAY - timedelta(days=days)).isoformat()
+
+        def signed_in():
+            api = expired_api()
+            api._token_expiry = datetime(2100, 1, 1, tzinfo=UTC)
+            return api
+
+        api = signed_in()
+        api._session.get.side_effect = [reply("{not json", 408), reply({"series": []})]
+        usage = await api.get_daily_usage(60)
+        self.assertEqual(requested(api), [ago(60), ago(30)])
+        self.assertEqual(usage.shortened_to, TODAY - timedelta(days=30))
+        api.authenticate.assert_not_awaited()
+
+        api = signed_in()
+        api._session.get.side_effect = [reply("", 408), reply("", 408)]
+        with self.assertRaises(APSApiError):
+            await api.get_daily_usage(60)
+        api.authenticate.assert_not_awaited()
+
+        api = signed_in()
+        api._session.get.side_effect = [reply({"series": []})]
+        usage = await api.get_daily_usage(400)
+        self.assertEqual(requested(api), [ago(180)])
+        self.assertIsNone(usage.shortened_to)
+
     async def test_malformed_web_billing_is_a_clear_error(self):
         api = expired_api()
         api._session.get.return_value = web_session(details("unexpected"))

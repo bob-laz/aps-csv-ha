@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 
 from .billing import ARIZONA, billing_details, flag, number, parse_date
+from .const import MAX_DAYS_PER_REQUEST
 from .offpeak import is_off_peak_day
 
 _LOGGER = logging.getLogger(__name__)
@@ -192,6 +193,10 @@ class APSApiError(Exception):
     """Raised when the APS usage API fails or cannot be reached."""
 
 
+class APSTooMuchData(APSApiError):
+    """Raised when APS needs too long to answer, and less data may work."""
+
+
 class APSUsageData:
     """Container for parsed daily usage data."""
 
@@ -205,6 +210,7 @@ class APSUsageData:
         premise_id: str,
         premise_address: str,
         today: date | None = None,
+        shortened_to: date | None = None,
     ) -> None:
         self.today = today or datetime.now(ARIZONA).date()
         self.days = {
@@ -215,6 +221,8 @@ class APSUsageData:
         }
         self.series = [self.days[day] for day in sorted(self.days)]
         self.cycle_start: date | None = None
+        # First day asked for, if APS could not deliver the full range
+        self.shortened_to = shortened_to
         self.bill_cycle_dates = bill_cycle_dates or []
         self.account_id = account_id
         self.sa_id = sa_id
@@ -337,7 +345,12 @@ class APSUsageData:
         Counting back from today would drop a day until APS posts yesterday.
         """
         end = parse_date(self.latest_date)
-        return self._sum(end - timedelta(days=days - 1), end) if end else None
+        if not end:
+            return None
+        start = end - timedelta(days=days - 1)
+        if self.shortened_to and start < self.shortened_to:
+            return None
+        return self._sum(start, end)
 
 
 class APSUsageAPI:
@@ -625,28 +638,37 @@ class APSUsageAPI:
         usage broken down by on-peak, off-peak, and total kWh.
 
         Args:
-            days: Number of days of history to fetch (default 60).
+            days: Number of days of history to fetch (default 60). If APS times out,
+                it is asked once more for half of them.
 
         Returns:
             APSUsageData with daily series and billing cycle info.
         """
-        end_dt = datetime.now(ARIZONA)
-        start_dt = end_dt - timedelta(days=days)
-        data = await self._get_usage(
-            DAILY_USAGE_URL,
-            startDate=start_dt.strftime("%Y-%m-%d"),
-            endDate=end_dt.strftime("%Y-%m-%d"),
-        )
+        today = datetime.now(ARIZONA).date()
+        start = today - timedelta(days=min(days, MAX_DAYS_PER_REQUEST))
+        shortened_to = None
+        try:
+            data = await self._get_daily(start, today)
+        except APSTooMuchData:
+            shortened_to = today - (today - start) // 2
+            _LOGGER.debug("APS: Daily usage timed out, asking for half the days")
+            data = await self._get_daily(shortened_to, today)
 
         return APSUsageData(
             series=data.get("series") or [],
-            today=end_dt.date(),
+            today=today,
+            shortened_to=shortened_to,
             bill_cycle_dates=data.get("billCycleDates") or [],
             account_id=self._account_id or "",
             sa_id=self._sa_id,
             sp_id=self._sp_id,
             premise_id=self._premise_id or "",
             premise_address=self._premise_address or "",
+        )
+
+    async def _get_daily(self, start: date, end: date) -> dict[str, Any]:
+        return await self._get_usage(
+            DAILY_USAGE_URL, startDate=start.isoformat(), endDate=end.isoformat()
         )
 
     async def get_hourly_usage(self, day: date) -> dict[str, Any]:
@@ -894,6 +916,8 @@ class APSUsageAPI:
                     async with self._session.get(url, headers=headers) as retry:
                         retry.raise_for_status()
                         data = await retry.json(content_type=None)
+                elif resp.status == 408:
+                    raise APSTooMuchData("APS API timed out (HTTP 408)")
                 elif resp.status != 200:
                     raise APSApiError(f"APS API returned HTTP {resp.status}")
                 else:

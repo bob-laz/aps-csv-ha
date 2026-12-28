@@ -158,6 +158,12 @@ async def check_history(hass, stored):
     api.get_hourly_range.assert_awaited_once()
     check(await stored("usage", "new"), 0)
 
+    # A shortened answer that starts after a gap waits for the missing days.
+    later = usage(year, "gap", DAY1 + timedelta(days=days + 5))
+    later.shortened_to = DAY1 + timedelta(days=days + 5)
+    await stats.async_update(later)
+    check(await stored("usage", "gap"), before - 48)
+
     # Recent hours that did not reach the database stop the import.
     api = ranged_api(APSApiError("down"))
     stats = APSStatistics(hass, api, "example")
