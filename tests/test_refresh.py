@@ -382,6 +382,17 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
         api.authenticate.assert_not_awaited()
 
         api = signed_in()
+        api._session.get.side_effect = [
+            reply({}, 401),
+            reply("", 408),
+            reply({"series": []}),
+        ]
+        api.authenticate.reset_mock()
+        data = await api.get_daily_usage(60)
+        self.assertEqual(data.shortened_to, data.today - timedelta(days=30))
+        api.authenticate.assert_awaited_once()
+        api.authenticate.reset_mock()
+
         api._session.get.side_effect = [reply("", 408), reply("", 408)]
         with self.assertRaises(APSApiError):
             await api.get_daily_usage(60)

@@ -914,6 +914,8 @@ class APSUsageAPI:
                             await self.authenticate()
                     headers["Authorization"] = f"Bearer {self._b2c_access_token}"
                     async with self._session.get(url, headers=headers) as retry:
+                        if retry.status == 408:
+                            raise APSTooMuchData("APS API timed out (HTTP 408)")
                         retry.raise_for_status()
                         data = await retry.json(content_type=None)
                 elif resp.status == 408:

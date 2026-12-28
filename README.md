@@ -405,7 +405,7 @@ This integration was reverse-engineered from the APS website (`aps.com`) and the
 
 - The response contains a `series` array (one entry per day) with `totalUsage`, `onPeakUsage`, `offPeakUsage`, temperature, and charge amounts, plus `billCycleDates` (unverified chart markers).
 
-- Each update asks for the last 60 days. If APS times out (HTTP 408), it is asked once more for 30. Totals that need the missing days are then unknown.
+- Each update asks for the last 60 days. If APS times out (HTTP 408), it is asked once more for 30. Totals that need the missing days are then unknown, and hourly usage is only added if no day would be left out.
 
 - Hourly readings come from `gethourlyusagecharges` on the same host, which takes a single `date`. Older ones come from `customeraccountservices/v1/getsimpleusagedata`, one request for up to 365 days of total usage.
 
