@@ -78,7 +78,7 @@ class _APSBase(APSEntity, SensorEntity):
 class APSYesterdayKwhSensor(_APSBase):
     """Yesterday's total energy usage in kWh."""
 
-    _attr_name = "APS Yesterday kWh"
+    _attr_name = "Yesterday usage"
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_device_class = SensorDeviceClass.ENERGY
     _attr_icon = "mdi:lightning-bolt"
@@ -96,7 +96,7 @@ class APSYesterdayKwhSensor(_APSBase):
 class APSCurrentCycleKwhSensor(_APSBase):
     """Total energy usage since the current billing cycle started."""
 
-    _attr_name = "APS Current Billing Cycle kWh"
+    _attr_name = "Current cycle usage"
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_device_class = SensorDeviceClass.ENERGY
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
@@ -128,7 +128,7 @@ class APSCurrentCycleKwhSensor(_APSBase):
 class APSThirtyDayKwhSensor(_APSBase):
     """Total energy usage over the last 30 days."""
 
-    _attr_name = "APS 30-Day kWh"
+    _attr_name = "Last 30 days usage"
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_device_class = SensorDeviceClass.ENERGY
     _attr_icon = "mdi:calendar-month"
@@ -146,7 +146,7 @@ class APSThirtyDayKwhSensor(_APSBase):
 class APSOnPeakYesterdaySensor(_APSBase):
     """Yesterday's on-peak energy usage."""
 
-    _attr_name = "APS Yesterday On-Peak kWh"
+    _attr_name = "Yesterday on-peak usage"
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_device_class = SensorDeviceClass.ENERGY
     _attr_icon = "mdi:lightning-bolt-circle"
@@ -164,7 +164,7 @@ class APSOnPeakYesterdaySensor(_APSBase):
 class APSOffPeakYesterdaySensor(_APSBase):
     """Yesterday's off-peak energy usage."""
 
-    _attr_name = "APS Yesterday Off-Peak kWh"
+    _attr_name = "Yesterday off-peak usage"
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_device_class = SensorDeviceClass.ENERGY
     _attr_icon = "mdi:lightning-bolt-outline"
@@ -182,7 +182,7 @@ class APSOffPeakYesterdaySensor(_APSBase):
 class APSBalanceSensor(_APSBase):
     """Current outstanding bill balance."""
 
-    _attr_name = "APS Current Balance"
+    _attr_name = "Current balance"
     _attr_native_unit_of_measurement = "USD"
     _attr_device_class = SensorDeviceClass.MONETARY
     _attr_icon = "mdi:currency-usd"
@@ -216,7 +216,7 @@ class APSBalanceSensor(_APSBase):
 class APSDueDateSensor(_APSBase):
     """Bill due date."""
 
-    _attr_name = "APS Bill Due Date"
+    _attr_name = "Bill due date"
     _attr_device_class = SensorDeviceClass.DATE
     _attr_icon = "mdi:calendar-clock"
 
@@ -232,7 +232,7 @@ class APSDueDateSensor(_APSBase):
 class APSLastPaymentSensor(_APSBase):
     """Most recent payment amount."""
 
-    _attr_name = "APS Last Payment"
+    _attr_name = "Last payment amount"
     _attr_native_unit_of_measurement = "USD"
     _attr_device_class = SensorDeviceClass.MONETARY
     _attr_icon = "mdi:check-circle"
@@ -267,7 +267,7 @@ class APSDescription(SensorEntityDescription):
 def money(key: str, title: str, field: str | None = None) -> APSDescription:
     return APSDescription(
         key=key,
-        name=f"APS {title}",
+        name=title,
         device_class=SensorDeviceClass.MONETARY,
         native_unit_of_measurement="USD",
         suggested_display_precision=2,
@@ -277,9 +277,7 @@ def money(key: str, title: str, field: str | None = None) -> APSDescription:
 
 
 def day(key: str, title: str) -> APSDescription:
-    return APSDescription(
-        key=key, name=f"APS {title}", device_class=SensorDeviceClass.DATE
-    )
+    return APSDescription(key=key, name=title, device_class=SensorDeviceClass.DATE)
 
 
 def daily_kwh(
@@ -287,7 +285,7 @@ def daily_kwh(
 ) -> APSDescription:
     return APSDescription(
         key=key,
-        name=f"APS Yesterday {title} kWh",
+        name=f"Yesterday {title} usage",
         daily_field=field,
         device_class=SensorDeviceClass.ENERGY,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
@@ -299,7 +297,7 @@ def daily_kwh(
 def temperature(key: str, title: str, field: str | None = None) -> APSDescription:
     return APSDescription(
         key=key,
-        name=f"APS {title}",
+        name=title,
         daily_field=field,
         device_class=SensorDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.FAHRENHEIT,
@@ -307,32 +305,32 @@ def temperature(key: str, title: str, field: str | None = None) -> APSDescriptio
 
 
 DETAILS = (
-    day("bill_segment_end_date", "Bill segment end date"),
+    day("bill_segment_end_date", "Last meter read date"),
     day("bill_date", "Last bill date"),
     day("service_start", "Service start date"),
-    day("rate_plan_start", "Rate plan effective date"),
-    day("latest_usage_date", "Latest usage date"),
+    day("rate_plan_start", "Rate plan start date"),
+    day("latest_usage_date", "Usage data through"),
     day("last_payment_day", "Last payment date"),
     day("auto_pay_date", "AutoPay withdrawal date"),
-    day("late_payment_charge_date", "Late payment charge date"),
+    day("late_payment_charge_date", "Late fee date"),
     day("cycle_peak_date", "Current cycle peak date"),
     APSDescription(
         key="billing_days",
-        name="APS Last billing period days",
+        name="Last bill length",
         native_unit_of_measurement="d",
     ),
-    APSDescription(key="read_type", name="APS Last bill read type"),
-    APSDescription(key="rate_plan", name="APS Rate plan"),
+    APSDescription(key="read_type", name="Last meter read type"),
+    APSDescription(key="rate_plan", name="Rate plan"),
     APSDescription(
         key="yesterday_demand",
-        name="APS Yesterday on-peak demand",
+        name="Yesterday on-peak demand",
         device_class=SensorDeviceClass.POWER,
         native_unit_of_measurement=UnitOfPower.KILO_WATT,
         daily_field="onPeakDemand",
     ),
     APSDescription(
         key="cycle_peak_demand",
-        name="APS Current cycle peak demand",
+        name="Current cycle peak demand",
         device_class=SensorDeviceClass.POWER,
         native_unit_of_measurement=UnitOfPower.KILO_WATT,
     ),
@@ -341,11 +339,11 @@ DETAILS = (
         "yesterday_average_temperature", "Yesterday average temperature", "avgTemp"
     ),
     money("new_charges", "New charges"),
-    money("bill_beginning_balance", "Last bill beginning balance"),
+    money("bill_beginning_balance", "Last bill starting balance"),
     money("bill_payments", "Last bill payments"),
     money("bill_adjustments", "Last bill adjustments"),
     money("bill_corrections", "Last bill corrections"),
-    money("bill_charges", "Last bill current charges"),
+    money("bill_charges", "Last bill charges"),
     money("bill_ending_balance", "Last bill ending balance"),
     money("auto_pay_amount", "AutoPay amount"),
     money("cycle_demand_charge", "Current cycle peak demand charge"),

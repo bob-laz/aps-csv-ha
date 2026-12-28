@@ -18,5 +18,51 @@
     "abort": {
       "already_configured": "This APS account is already configured."
     }
+  },
+  "entity": {
+    "binary_sensor": {
+      "auto_pay": {
+        "name": "AutoPay",
+        "state": {
+          "on": "Enrolled",
+          "off": "Not enrolled"
+        }
+      },
+      "budget_billing": {
+        "name": "Budget billing",
+        "state": {
+          "on": "Enrolled",
+          "off": "Not enrolled"
+        }
+      },
+      "bill_ready": {
+        "name": "Online bill",
+        "state": {
+          "on": "Ready to view",
+          "off": "Not ready"
+        }
+      },
+      "bill_past_due": {
+        "name": "Payment status",
+        "state": {
+          "on": "Past due",
+          "off": "Not past due"
+        }
+      },
+      "estimated_data": {
+        "name": "Yesterday estimated readings",
+        "state": {
+          "on": "Included",
+          "off": "None reported"
+        }
+      },
+      "missing_data": {
+        "name": "Yesterday missing readings",
+        "state": {
+          "on": "Found",
+          "off": "None reported"
+        }
+      }
+    }
   }
 }

@@ -97,7 +97,13 @@ async def main():
                     t.binary_sensor.FLAGS
                 )
                 assert len({x.device_id for x in entities}) == 1
-                assert hass.states.get("sensor.original_label") is not None
+                original = hass.states.get("sensor.original_label")
+                assert original is not None
+                assert original.name == "APS Usage Yesterday usage", original.name
+                names = [entity.original_name for entity in entities]
+                assert len(set(names)) == len(names)
+                assert not [name for name in names if name.startswith("APS")]
+                assert hass.states.get("sensor.aps_usage_last_meter_read_date")
                 if not i:
                     assert await hass.config_entries.async_reload(e.entry_id)
                     await hass.async_block_till_done()

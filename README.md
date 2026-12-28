@@ -13,40 +13,39 @@ A custom Home Assistant integration for **Arizona Public Service (APS)** custome
 One **APS Usage** service device groups the entities for each configured entry.
 The original eight sensors retain their entry-scoped unique IDs. Existing
 installations can keep their entity IDs, history and dashboard references.
-New installs on recent Home Assistant versions put the device name in front of
-every entity ID, such as `sensor.aps_usage_aps_yesterday_kwh`. Entities added
-after the original eight use that form on upgraded installs too. Check the
+Updating changes entity names but not existing entity IDs. New entities get the
+device name in front, such as `sensor.aps_usage_last_meter_read_date`. Check the
 device's entity list for the exact IDs. The original sensors, with the IDs that
 upgraded installs keep:
 
 | Sensor | Entity ID | Unit | Description |
 |--------|-----------|------|-------------|
-| Yesterday kWh | `sensor.aps_yesterday_kwh` | kWh | Prior day's total electricity usage |
-| Yesterday On-Peak kWh | `sensor.aps_yesterday_on_peak_kwh` | kWh | Prior day's on-peak (4–7 PM weekdays) usage |
-| Yesterday Off-Peak kWh | `sensor.aps_yesterday_off_peak_kwh` | kWh | Prior day's off-peak usage |
-| Current Billing Cycle kWh | `sensor.aps_current_billing_cycle_kwh` | kWh | Total kWh since current billing cycle started |
-| 30-Day kWh | `sensor.aps_30_day_kwh` | kWh | Rolling 30-day energy total |
-| Current Balance | `sensor.aps_current_balance` | USD | Outstanding bill amount |
-| Bill Due Date | `sensor.aps_bill_due_date` | date | Next payment due date |
-| Last Payment | `sensor.aps_last_payment` | USD | Most recent payment amount |
+| Yesterday usage | `sensor.aps_yesterday_kwh` | kWh | Prior day's total electricity usage |
+| Yesterday on-peak usage | `sensor.aps_yesterday_on_peak_kwh` | kWh | Prior day's on-peak (4–7 PM weekdays) usage |
+| Yesterday off-peak usage | `sensor.aps_yesterday_off_peak_kwh` | kWh | Prior day's off-peak usage |
+| Current cycle usage | `sensor.aps_current_billing_cycle_kwh` | kWh | Total kWh since current billing cycle started |
+| Last 30 days usage | `sensor.aps_30_day_kwh` | kWh | Rolling 30-day energy total |
+| Current balance | `sensor.aps_current_balance` | USD | Outstanding bill amount |
+| Bill due date | `sensor.aps_bill_due_date` | date | Next payment due date |
+| Last payment amount | `sensor.aps_last_payment` | USD | Most recent payment amount |
 
 APS polls hourly. Daily readings can be incomplete or revised. The additional
 entities use the same coordinator and existing API responses.
 
 ### Billing dates and demand
 
-- **APS Bill segment end date** (`sensor.aps_usage_aps_bill_segment_end_date`) reports the
+- **Last meter read date** (`sensor.aps_usage_last_meter_read_date`) reports the
   latest posted meter-read boundary for the active service agreement and
   service point. No yearly schedule or fixed day of the month is needed.
   This date can arrive after the read. APS did not supply the next scheduled
   read in the responses tested.
-- **APS Last bill date** and **APS Last billing period days** describe the
+- **Last bill date** and **Last bill length** describe the
   latest account statement. The integration requires a unique active service
   match and rejects future dates. A bill can be issued up to 14 days after the
   meter read. For a single service, a longer gap means the posted read is out
   of date, so the boundary is unknown. Account-wide amounts can cover multiple
   services.
-- **Current billing cycle kWh** includes reported daily usage from the
+- **Current cycle usage** includes reported daily usage from the
   confirmed boundary date onward. This is an estimate at daily resolution.
   The precise meter-read hour and a pending bill can affect reconciliation.
   A missing boundary or a boundary before the available history produces
@@ -71,6 +70,11 @@ Blindly clearing a live tracker at statement arrival can discard an early peak.
 | Payments | New charges, last payment date, late charge date, AutoPay enrollment, withdrawal date and amount, budget billing enrollment |
 | Service | Service start and rate plan effective date |
 | Optional (disabled by default) | Overnight usage, estimated kWh by period, estimated energy charge, total and per-period energy charges |
+
+AutoPay, budget billing, online bill, payment status, and estimated or missing
+readings show worded states. Automations use `on` and `off` for them. APS does
+not document what its "ready to view" flag means, so **Online bill** can read
+"Not ready" after a bill has been issued.
 
 Use the device's entity list to enable optional fields when APS supplies them.
 Blank values remain unknown. Zero is a reading, except for the last bill's
