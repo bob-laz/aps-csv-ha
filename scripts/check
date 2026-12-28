@@ -15,8 +15,9 @@ Usage: scripts/check [COMMAND] [latest|minimum]
   unit        unit tests
   registry    entities and device in a real Home Assistant registry
   statistics  hourly import with a real recorder database
+  coverage    how much of each module those three run, on the latest Home Assistant
 
-The last three use the latest Home Assistant unless you add "minimum".
+Unit, registry and statistics use the latest Home Assistant unless you add "minimum".
 EOF
 }
 
@@ -31,10 +32,43 @@ python() {
   fi
 }
 
+coverage() {
+  uv run --quiet --locked --no-default-groups --group homeassistant --group coverage \
+    coverage "$@"
+}
+
+# Home Assistant's quality scale asks for more than 95% in every module.
+run_coverage() {
+  local failed=0 file pid pids=()
+  data=$(mktemp -d)
+  trap 'rm -rf "$data"' EXIT # data is global so that this can still see it
+  export COVERAGE_FILE=$data/coverage
+  coverage run -m unittest discover -s tests >"$data/unit" 2>&1 &
+  pids+=($!)
+  coverage run tests/registry_smoke.py >"$data/registry" 2>&1 &
+  pids+=($!)
+  coverage run tests/statistics_smoke.py >"$data/statistics" 2>&1 &
+  pids+=($!)
+  for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+  if [ $failed = 1 ]; then
+    cat "$data"/{unit,registry,statistics}
+    return 1
+  fi
+  coverage combine --quiet
+  coverage report --show-missing
+  for file in custom_components/aps_usage/*.py; do
+    coverage report --include="$file" --precision=2 --fail-under=95.01 >/dev/null || {
+      echo "Not more than 95%: $file"
+      failed=1
+    }
+  done
+  return $failed
+}
+
 run_all() {
   local failed=0 job name pids=()
   local jobs=(lint format "unit latest" "registry latest" "statistics latest"
-    "unit minimum" "registry minimum" "statistics minimum")
+    "unit minimum" "registry minimum" "statistics minimum" coverage)
   logs=$(mktemp -d)
   trap 'rm -rf "$logs"' EXIT # logs is global so that this can still see it
 
@@ -43,6 +77,7 @@ run_all() {
   for ha in latest minimum; do
     python -c 'import homeassistant.const as c; print("Home Assistant", c.__version__)'
   done
+  coverage --version >/dev/null
 
   for job in "${jobs[@]}"; do
     # shellcheck disable=SC2086  # "unit latest" is two arguments
@@ -73,6 +108,7 @@ case ${1:-all} in
   unit) python -m unittest discover -s tests ;;
   registry) python tests/registry_smoke.py ;;
   statistics) python tests/statistics_smoke.py ;;
+  coverage) run_coverage ;;
   help | -h | --help) usage ;;
   *) usage >&2 && exit 2 ;;
 esac
