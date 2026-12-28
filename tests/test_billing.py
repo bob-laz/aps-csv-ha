@@ -3,7 +3,7 @@
 import base64
 import json
 import unittest
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from http.cookies import SimpleCookie
 from pathlib import Path
 from types import SimpleNamespace
@@ -428,7 +428,7 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
             context.__aexit__ = AsyncMock(return_value=None)
             return context
 
-        body = base64.urlsafe_b64encode(b'{"iat": 100, "exp": 3700}').decode()
+        body = base64.urlsafe_b64encode(b'{"exp": 4102444800}').decode()
         token = f"SECRET.{body}.SECRET"
         session = MagicMock()
         session.post.return_value = reply(
@@ -443,10 +443,51 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
         with self.assertLogs("custom_components.aps_usage.api", "DEBUG") as logs:
             await api.authenticate()
         output = "\n".join(logs.output)
-        for expected in ("refresh_token", "'auth': '1200'", "'sid': 'session'", "3600"):
+        for expected in (
+            "refresh_token",
+            "'auth': '1200'",
+            "'sid': 'session'",
+            "2100-",
+        ):
             self.assertIn(expected, output)
         self.assertNotIn("SECRET", output)
         self.assertNotIn(body, output)
+
+    async def test_expired_token_is_renewed_before_signing_in(self):
+        def token(expires):
+            body = base64.urlsafe_b64encode(json.dumps({"exp": expires}).encode())
+            return f"a.{body.decode()}.b"
+
+        old, new = token(1000), token(4102444800)
+        for status, returned, renewed in (
+            (200, new, True),
+            (200, old, False),  # still the expired one
+            (401, new, False),
+        ):
+            with self.subTest(status=status, renewed=renewed):
+                api = APSUsageAPI(MagicMock(), "example", "example")
+                api._b2c_access_token = old
+                api._token_expiry = datetime(2026, 1, 1, tzinfo=UTC)
+                api.authenticate = AsyncMock()
+                response = api._session.get.return_value.__aenter__.return_value
+                response.status = status
+                response.cookies = SimpleCookie()
+                response.text = AsyncMock(
+                    return_value=json.dumps(
+                        {"Details": {"profileData": {"B2C_AccessToken": returned}}}
+                    )
+                )
+                await api._ensure_authenticated()
+                self.assertEqual(api.authenticate.await_count, 0 if renewed else 1)
+                self.assertIn(
+                    "GenerateRefreshTokenDetails",
+                    api._session.get.call_args_list[0].args[0],
+                )
+                if renewed:
+                    self.assertEqual(api._b2c_access_token, new)
+                    api._session.get.reset_mock()
+                    await api._ensure_authenticated()
+                    api._session.get.assert_not_called()
 
     async def test_setup_unload_and_reload(self):
         from homeassistant.const import Platform

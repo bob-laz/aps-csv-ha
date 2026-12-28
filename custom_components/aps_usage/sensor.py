@@ -19,7 +19,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import APSDataCoordinator
 from .api import APSUsageData
-from .billing import number, parse_date
+from .billing import parse_date
 from .const import DOMAIN
 from .entity import APSEntity
 
@@ -406,5 +406,7 @@ class APSDetailSensor(APSEntity, SensorEntity):
         data = self.coordinator.data
         description = self.entity_description
         if description.daily_field:
-            return number(data["usage"].yesterday.get(description.daily_field))
+            value = data["usage"].yesterday_value(description.daily_field)
+            # APS sends 0 degrees until it has a temperature.
+            return (value or None) if description.daily_field == "avgTemp" else value
         return data["financial"].get(description.key)
