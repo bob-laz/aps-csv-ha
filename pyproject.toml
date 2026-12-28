@@ -23,6 +23,8 @@ parallel = true
 source = ["custom_components/aps_usage"]
 
 [tool.mypy]
+# The oldest supported Home Assistant runs on Python 3.13.
+python_version = "3.13"
 strict = true
 files = ["custom_components/aps_usage"]
 
