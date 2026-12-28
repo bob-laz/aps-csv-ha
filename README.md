@@ -303,7 +303,7 @@ This integration was reverse-engineered from the APS website (`aps.com`) and the
 2. **Login:** `POST https://www.aps.com/api/sitecore/SitecoreReactApi/UserAuthentication` — returns `{isLoginSuccess: true, redirectUrl: "..."}`.
 3. **Session establishment:** `GET {redirectUrl}` — establishes ASP.NET session cookies.
 4. **Token retrieval:** `GET https://www.aps.com/api/sitecore/sitecorereactapi/GetAllUserDetails` — returns the Azure AD B2C access token (`B2C_AccessToken`), account details, and `getSASPListByAccountID` containing all service agreements with meter numbers.
-5. **Renewal:** the token lasts one hour. When it expires, `GET https://www.aps.com/api/sitecore/sitecorereactapi/GenerateRefreshTokenDetails` asks for a new one with the session cookies, as the website does. If that fails, the integration signs in again.
+5. **Renewal:** the token lasts one hour. The integration then exchanges the refresh token APS supplied for a new one at the Azure AD B2C login service, and reads billing from `mobi.aps.com` with it. If that fails, or 24 hours after the last sign-in, it signs in again. Tokens are kept in memory only.
 
 ### Usage Data
 - Endpoint discovered in `Accounts/Dashboard.js` (loaded by the APS account dashboard page):
@@ -319,14 +319,14 @@ This integration was reverse-engineered from the APS website (`aps.com`) and the
 - Hourly readings come from `gethourlyusagecharges` on the same host, which takes a single `date`.
 
 ### Financial Data
-- Extracted directly from the `GetAllUserDetails` response — `getAccountFinancialDetails` contains `currentBalance`, `dueDt`, `lastPayAmt`, `lastPayDt`, and `newCharges`. No additional API call is needed.
+- Extracted from the `GetAllUserDetails` response, or from `customeraccountservices/v1/GetAccountDetails` on `mobi.aps.com` after a token refresh — `getAccountFinancialDetails` contains `currentBalance`, `dueDt`, `lastPayAmt`, `lastPayDt`, and `newCharges`.
 
 ---
 
 ## Privacy & Security
 
 - Credentials are stored in **Home Assistant's config entry storage**. They are never logged or transmitted to any third party.
-- All network requests go directly to `www.aps.com` and `mobi.aps.com`.
+- All network requests go directly to `www.aps.com`, `mobi.aps.com` and the Azure AD B2C login service APS uses.
 - The integration is **read-only** — it makes no changes to your APS account.
 - The integration uses `cryptography` (included with Home Assistant) for RSA password encryption.
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import re
 import urllib.parse
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -44,10 +45,13 @@ _USER_AGENT = (
 SITECORE_BASE = "https://www.aps.com"
 LOGIN_URL = f"{SITECORE_BASE}/api/sitecore/SitecoreReactApi/UserAuthentication"
 USER_DETAILS_URL = f"{SITECORE_BASE}/api/sitecore/sitecorereactapi/GetAllUserDetails"
-# aps.com calls this when its token expires, then reads the user details again.
-RENEW_URL = f"{SITECORE_BASE}/api/sitecore/sitecorereactapi/GenerateRefreshTokenDetails"
 # Stop using a token this long before it expires.
 TOKEN_MARGIN = timedelta(minutes=5)
+# Sign in again after this long, because AutoPay and budget billing enrollment are
+# only read at sign-in.
+MAX_SIGN_IN_AGE = timedelta(hours=24)
+# The refresh token is only ever sent to these hosts, over HTTPS.
+LOGIN_HOSTS = (".b2clogin.com", ".microsoftonline.com", ".aps.com")
 
 # APS leaves estimated hours out of these and sends them as "<field>Estimated".
 # Its website adds the two together.
@@ -70,6 +74,10 @@ WEEKDAY_FIELDS = (
 # mobi.aps.com — daily usage charges (GET with query params, discovered from Dashboard.js)
 DAILY_USAGE_URL = "https://mobi.aps.com/ccb-billing/v1/getdailyusagecharges"
 HOURLY_USAGE_URL = "https://mobi.aps.com/ccb-billing/v1/gethourlyusagecharges"
+# The account details in GetAllUserDetails, for a token instead of a web session
+ACCOUNT_DETAILS_URL = (
+    "https://mobi.aps.com/customeraccountservices/v1/GetAccountDetails"
+)
 
 # CSS_USER constant from Accounts/Dashboard.js bundle
 CSS_USER = "APSCOM"
@@ -83,22 +91,46 @@ def _encrypt_password(password: str) -> str:
     return base64.b64encode(encrypted).decode("utf-8")
 
 
-def _token_expiry(token: str) -> datetime | None:
-    """Return when a JWT expires."""
+def _token_claims(token: str) -> dict[str, Any]:
+    """Read a JWT's claims without verifying it."""
     try:
         body = token.split(".")[1]
         claims = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-        return datetime.fromtimestamp(claims["exp"], UTC)
-    except (
-        IndexError,
-        KeyError,
-        TypeError,
-        ValueError,
-        AttributeError,
-        OverflowError,
-        OSError,
+    except (IndexError, ValueError, AttributeError):
+        return {}
+    return claims if isinstance(claims, dict) else {}
+
+
+def _token_expiry(token: str) -> datetime | None:
+    """Return when a JWT expires."""
+    try:
+        return datetime.fromtimestamp(_token_claims(token)["exp"], UTC)
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def _token_endpoint(claims: dict[str, Any]) -> str | None:
+    """Return the Azure AD B2C token URL of the policy that issued a token."""
+    issuer = urllib.parse.urlsplit(str(claims.get("iss") or ""))
+    policy = claims.get("tfp") or claims.get("acr")
+    path = issuer.path.strip("/").removesuffix("v2.0").strip("/")
+    if (
+        issuer.scheme != "https"
+        or not (issuer.hostname or "").endswith(LOGIN_HOSTS)
+        or not path
+        or not policy
     ):
         return None
+    if not path.lower().endswith(f"/{policy}".lower()):
+        path = f"{path}/{policy}"
+    return f"https://{issuer.hostname}/{path}/oauth2/v2.0/token"
+
+
+def _account(data: Any) -> dict[str, Any]:
+    """Unwrap the account details both endpoints return."""
+    for key in ("getAccountDetailsResponse", "getAccountDetailsRes"):
+        data = data.get(key) if isinstance(data, dict) else None
+    return data if isinstance(data, dict) else {}
 
 
 def _cookie_lifetimes(*responses: aiohttp.ClientResponse) -> dict[str, str]:
@@ -273,6 +305,11 @@ class APSUsageAPI:
         self._password = password
         self._b2c_access_token: str | None = None
         self._token_expiry: datetime | None = None
+        self._refresh_token: str | None = None
+        self._signed_in: datetime | None = None
+        # Whether the aps.com session behind GetAllUserDetails is still usable
+        self._web_session = False
+        self._profile: dict[str, Any] = {}
         self._account_id: str | None = None
         self._email: str | None = None
         # Active service agreement details (from getSASPListByAccountID)
@@ -351,6 +388,8 @@ class APSUsageAPI:
 
         # Step 3: Get all user details (token + SASP data)
         await self._fetch_user_details()
+        self._signed_in = datetime.now(UTC)
+        self._web_session = True
 
     async def _fetch_user_details(self) -> None:
         """Call GetAllUserDetails and extract token, account ID, and active SASP."""
@@ -405,6 +444,8 @@ class APSUsageAPI:
 
         self._b2c_access_token = token
         self._token_expiry = expiry - TOKEN_MARGIN
+        self._refresh_token = profile.get("refresh_token") or None
+        self._profile = profile
         self._account_id = profile.get("AccountID")
         self._email = profile.get("emailAddress", "")
 
@@ -454,41 +495,75 @@ class APSUsageAPI:
                     break
 
     async def _ensure_authenticated(self) -> None:
-        """Ensure token is valid, refreshing if needed."""
-        if self._b2c_access_token is None:
-            await self.authenticate()
+        """Ensure the token is valid. Sign in only if it cannot be refreshed."""
+        now = datetime.now(UTC)
+        if self._b2c_access_token and self._token_expiry and now < self._token_expiry:
             return
-        if self._token_expiry and datetime.now(UTC) >= self._token_expiry:
+        if self._signed_in and now - self._signed_in < MAX_SIGN_IN_AGE:
             try:
-                await self._renew()
-                _LOGGER.debug("APS: Session renewed without signing in")
+                await self._refresh()
+                _LOGGER.debug("APS: Token refreshed without signing in")
+                return
             except (APSAuthError, aiohttp.ClientError, TimeoutError) as err:
-                _LOGGER.debug("APS: Renewal failed (%s), signing in again", err)
-                await self.authenticate()
+                _LOGGER.debug("APS: Refresh failed (%s), signing in again", err)
+        await self.authenticate()
 
-    async def _renew(self) -> None:
-        """Ask APS for a new token using the session cookies, as aps.com does."""
-        old_token = self._b2c_access_token
-        async with self._session.get(
-            RENEW_URL,
-            headers={
-                "Accept": "application/json, text/plain, */*",
-                "Referer": f"{SITECORE_BASE}/en/Residential/Account/Overview/Dashboard",
-                "User-Agent": _USER_AGENT,
-            },
-        ) as resp:
-            raw = await resp.text()
-            _LOGGER.debug(
-                "APS: Renewal HTTP %s len=%d cookies=%s",
-                resp.status,
-                len(raw),
-                _cookie_lifetimes(resp),
+    async def _refresh(self) -> None:
+        """Exchange the refresh token for a new access token."""
+        claims = _token_claims(self._b2c_access_token or "")
+        url = _token_endpoint(claims)
+        client_id = claims.get("azp") or claims.get("aud")
+        if not self._refresh_token or not url or not client_id:
+            raise APSAuthError(
+                f"missing refresh details: token={bool(self._refresh_token)} "
+                f"endpoint={bool(url)} client={bool(client_id)}"
             )
-            if resp.status != 200:
-                raise APSAuthError(f"renewal returned HTTP {resp.status}")
-        await self._fetch_user_details()
-        if self._b2c_access_token == old_token:
-            raise APSAuthError("APS returned the same token")
+        form = {
+            "grant_type": "refresh_token",
+            "client_id": client_id,
+            "refresh_token": self._refresh_token,
+        }
+        # The scope is optional, but some policies only return an access token for
+        # one that is named.
+        scopes: list[str | None] = [None]
+        if claims.get("aud") and claims.get("scp"):
+            named = [f"{claims['aud']}/{name}" for name in claims["scp"].split()]
+            scopes.append(" ".join([*named, "offline_access"]))
+        token = None
+        for scope in scopes:
+            async with self._session.post(
+                url,
+                data={**form, "scope": scope} if scope else form,
+                headers={"Accept": "application/json"},
+                allow_redirects=False,
+            ) as resp:
+                try:
+                    data = json.loads(await resp.text())
+                except ValueError:
+                    data = {}
+                if not isinstance(data, dict):
+                    data = {}
+                # Names and Microsoft's error code only, never values.
+                code = re.search(r"AADB2C\d+", str(data.get("error_description")))
+                _LOGGER.debug(
+                    "APS: Token refresh HTTP %s scope=%s fields=%s error=%s",
+                    resp.status,
+                    bool(scope),
+                    sorted(data),
+                    code[0] if code else None,
+                )
+                token = data.get("access_token") if resp.status == 200 else None
+            if token:
+                break
+        if not token:
+            raise APSAuthError("the login service returned no access token")
+        expiry = _token_expiry(token)
+        if not expiry or expiry <= datetime.now(UTC):
+            raise APSAuthError("the login service returned an unusable token")
+        self._b2c_access_token = token
+        self._token_expiry = expiry - TOKEN_MARGIN
+        self._refresh_token = data.get("refresh_token") or self._refresh_token
+        self._web_session = False
 
     # ------------------------------------------------------------------
     # Data fetching
@@ -530,7 +605,7 @@ class APSUsageAPI:
         return await self._get_usage(HOURLY_USAGE_URL, date=day.isoformat())
 
     async def _get_usage(self, url: str, **dates: str) -> dict[str, Any]:
-        """Query a usage endpoint, signing in again once if APS refuses the token."""
+        """Query a usage endpoint for the active service."""
         await self._ensure_authenticated()
 
         if not self._sa_id or not self._sp_id:
@@ -550,6 +625,10 @@ class APSUsageAPI:
             "cSSUser": CSS_USER,
         }
         _LOGGER.debug("APS: Fetching %s %s", url.rpartition("/")[2], dates)
+        return await self._get(url, params)
+
+    async def _get(self, url: str, params: dict[str, str]) -> dict[str, Any]:
+        """Query mobi.aps.com, signing in again once if APS refuses the token."""
         url = f"{url}?{urllib.parse.urlencode(params)}"
         headers = {
             "Accept": "application/json, text/plain, */*",
@@ -563,64 +642,35 @@ class APSUsageAPI:
         try:
             async with self._session.get(url, headers=headers) as resp:
                 if resp.status == 401:
-                    _LOGGER.warning("APS: 401 on usage GET — re-authenticating.")
+                    _LOGGER.warning("APS: Token refused, signing in again.")
                     await self.authenticate()
                     headers["Authorization"] = f"Bearer {self._b2c_access_token}"
                     async with self._session.get(url, headers=headers) as retry:
                         retry.raise_for_status()
                         data = await retry.json(content_type=None)
                 elif resp.status != 200:
-                    raise APSApiError(f"Usage API returned HTTP {resp.status}")
+                    raise APSApiError(f"APS API returned HTTP {resp.status}")
                 else:
                     data = await resp.json(content_type=None)
         except aiohttp.ClientError as err:
-            raise APSApiError("Failed to retrieve APS usage") from err
+            raise APSApiError("Failed to reach the APS API") from err
         if not isinstance(data, dict):
-            raise APSApiError("Invalid APS usage response")
+            raise APSApiError("Invalid APS API response")
         return data
 
     async def get_financial_data(self) -> dict[str, Any]:
-        """Return financial data extracted from GetAllUserDetails.
-
-        This data is always available after authentication — no extra API call needed.
-        Returns current bill amount, due date, last payment, autopay status.
-        """
+        """Return the current balance, latest bill, payments and enrollment."""
         await self._ensure_authenticated()
-        # Re-fetch to get fresh financial data
-        async with self._session.get(
-            USER_DETAILS_URL,
-            headers={
-                "Content-Type": "application/json",
-                "Accept": "application/json, text/plain, */*",
-                "Referer": f"{SITECORE_BASE}/en/Residential/Account/Overview/Dashboard",
-                "User-Agent": _USER_AGENT,
-            },
-        ) as resp:
-            resp.raise_for_status()
-            raw = await resp.text()
-
-        try:
-            full = json.loads(raw.lstrip("\ufeff"))
-        except json.JSONDecodeError as err:
-            raise APSApiError("Invalid APS financial response") from err
-
-        if not isinstance(full, dict) or not full.get("Details"):
-            raise APSApiError("APS account details missing")
-        details = full["Details"]
-        profile = details.get("profileData") or {}
-        account = (
-            details.get("AccountDetails", {})
-            .get("getAccountDetailsResponse", {})
-            .get("getAccountDetailsRes", {})
-        )
-        if not account:
-            raise APSApiError("APS billing details missing")
-        if (
-            profile.get("AccountID")
-            and self._account_id
-            and str(profile["AccountID"]) != str(self._account_id)
-        ):
-            raise APSApiError("APS account changed while refreshing usage")
+        account = None
+        if not self._web_session:
+            try:
+                account = await self._account_from_token()
+            except (APSApiError, ValueError) as err:
+                _LOGGER.debug("APS: No billing for token (%s), signing in", err)
+                await self.authenticate()
+        if account is None:
+            account = await self._account_from_session()
+        profile = self._profile
         fin = account.get("getAccountFinancialDetails") or {}
         billing = billing_details(
             account.get("getSASPListByAccountID") or {},
@@ -644,6 +694,58 @@ class APSUsageAPI:
             "premise_address": self._premise_address or "",
             "rate_plan": None,  # filled by coordinator after usage fetch
         }
+
+    async def _account_from_token(self) -> dict[str, Any]:
+        """Read account details from mobi.aps.com, which needs no web session."""
+        data = await self._get(
+            ACCOUNT_DETAILS_URL,
+            {
+                "source": CSS_USER,
+                "account-id": self._account_id or "",
+                "search-type": "APS_DASHBOARD",
+            },
+        )
+        account = _account(data)
+        _LOGGER.debug("APS: Account fields=%s", sorted(account or data))
+        for part in ("getAccountFinancialDetails", "getSASPListByAccountID"):
+            if not account.get(part):
+                raise APSApiError(f"{part} missing")
+        return account
+
+    async def _account_from_session(self) -> dict[str, Any]:
+        """Read profile and account details with the aps.com session."""
+        async with self._session.get(
+            USER_DETAILS_URL,
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/plain, */*",
+                "Referer": f"{SITECORE_BASE}/en/Residential/Account/Overview/Dashboard",
+                "User-Agent": _USER_AGENT,
+            },
+        ) as resp:
+            resp.raise_for_status()
+            raw = await resp.text()
+
+        try:
+            full = json.loads(raw.lstrip("\ufeff"))
+        except json.JSONDecodeError as err:
+            raise APSApiError("Invalid APS financial response") from err
+
+        if not isinstance(full, dict) or not full.get("Details"):
+            raise APSApiError("APS account details missing")
+        details = full["Details"]
+        profile = details.get("profileData") or {}
+        account = _account(details.get("AccountDetails"))
+        if not account:
+            raise APSApiError("APS billing details missing")
+        if (
+            profile.get("AccountID")
+            and self._account_id
+            and str(profile["AccountID"]) != str(self._account_id)
+        ):
+            raise APSApiError("APS account changed while refreshing usage")
+        self._profile = profile
+        return account
 
     async def get_account_id(self) -> str | None:
         """Return the account ID after authentication."""
