@@ -3,8 +3,8 @@ revision = 3
 requires-python = ">=3.14.2"
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'linux'",
-    "python_full_version < '3.15' and sys_platform == 'linux'",
     "python_full_version >= '3.15' and sys_platform == 'darwin'",
+    "python_full_version < '3.15' and sys_platform == 'linux'",
     "python_full_version < '3.15' and sys_platform == 'darwin'",
 ]
 supported-markers = [
@@ -253,33 +253,6 @@ sdist = { url = "https://files.pythonhosted.org/packages/a1/98/7e457a3b014976887
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a9/16/7757fb84c819accc7d7e9af5291b261e4abb8627ee040f99e7d35ef2457a/anyio-4.16.0-py3-none-any.whl", hash = "sha256:c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026", size = 134521, upload-time = "2026-11-01T11:20:05.59Z" },
 ]
-
-[[package]]
-name = "aps-csv-ha"
-version = "0"
-source = { virtual = "." }
-
-[package.dev-dependencies]
-coverage = [
-    { name = "coverage" },
-]
-homeassistant = [
-    { name = "homeassistant" },
-]
-lint = [
-    { name = "ruff" },
-]
-typing = [
-    { name = "mypy" },
-]
-
-[package.metadata]
-
-[package.metadata.requires-dev]
-coverage = [{ name = "coverage", specifier = "==7.18.1" }]
-homeassistant = [{ name = "homeassistant", specifier = ">=2026.12.3" }]
-lint = [{ name = "ruff", specifier = "==0.17.8" }]
-typing = [{ name = "mypy", specifier = "==2.5.0" }]
 
 [[package]]
 name = "ast-serialize"
@@ -1018,6 +991,33 @@ sdist = { url = "https://files.pythonhosted.org/packages/01/ee/02a2c011bdab74c6f
 wheels = [
     { url = "https://files.pythonhosted.org/packages/04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/h11-0.16.0-py3-none-any.whl", hash = "sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86", size = 37515, upload-time = "2025-04-24T03:35:24.344Z" },
 ]
+
+[[package]]
+name = "ha-aps-usage"
+version = "0"
+source = { virtual = "." }
+
+[package.dev-dependencies]
+coverage = [
+    { name = "coverage" },
+]
+homeassistant = [
+    { name = "homeassistant" },
+]
+lint = [
+    { name = "ruff" },
+]
+typing = [
+    { name = "mypy" },
+]
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+coverage = [{ name = "coverage", specifier = "==7.18.1" }]
+homeassistant = [{ name = "homeassistant", specifier = ">=2026.12.3" }]
+lint = [{ name = "ruff", specifier = "==0.17.8" }]
+typing = [{ name = "mypy", specifier = "==2.5.0" }]
 
 [[package]]
 name = "habluetooth"

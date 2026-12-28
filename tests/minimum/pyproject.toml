@@ -1,7 +1,7 @@
 # The oldest supported Home Assistant. Keep it in step with hacs.json. It is a separate
 # project because Dependabot cannot update one of two versions in the same lock file.
 [project]
-name = "aps-csv-ha-minimum"
+name = "ha-aps-usage-minimum"
 version = "0"
 requires-python = ">=3.14.2"
 dependencies = ["homeassistant==2026.9.0"]

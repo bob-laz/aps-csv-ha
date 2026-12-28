@@ -1,8 +1,8 @@
 # APS Usage — Home Assistant Integration
 
-[![Release](https://img.shields.io/github/v/release/bob-laz/aps-csv-ha)](https://github.com/bob-laz/aps-csv-ha/releases/latest)
-[![Validate](https://github.com/bob-laz/aps-csv-ha/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/bob-laz/aps-csv-ha/actions/workflows/validate.yml)
-[![Home Assistant Marketplace](https://img.shields.io/badge/HA%20Marketplace-custom%20repository-41BDF5.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=bob-laz&repository=aps-csv-ha&category=integration)
+[![Release](https://img.shields.io/github/v/release/bob-laz/ha-aps-usage)](https://github.com/bob-laz/ha-aps-usage/releases/latest)
+[![Validate](https://github.com/bob-laz/ha-aps-usage/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/bob-laz/ha-aps-usage/actions/workflows/validate.yml)
+[![Home Assistant Marketplace](https://img.shields.io/badge/HA%20Marketplace-custom%20repository-41BDF5.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=bob-laz&repository=ha-aps-usage&category=integration)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 A custom Home Assistant integration for **Arizona Public Service (APS)** customers that provides energy usage and billing sensors — no APS mobile app or CSV download required.
@@ -149,12 +149,12 @@ are estimates and should not be summed across days.
 
 ### Marketplace (Home Assistant 2026.11 and newer)
 
-[![Open your Home Assistant instance and show this repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=bob-laz&repository=aps-csv-ha&category=integration)
+[![Open your Home Assistant instance and show this repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=bob-laz&repository=ha-aps-usage&category=integration)
 
 Or by hand:
 
 1. Go to **Settings → Marketplace**.
-2. Select **Add from link** (top right) and enter `bob-laz/aps-csv-ha`.
+2. Select **Add from link** (top right) and enter `bob-laz/ha-aps-usage`.
    The first time, Home Assistant asks you to connect GitHub. That is a one-time,
    read-only sign-in on github.com.
 3. Open **APS Usage** and select **Install**. The setup screen opens right away; a first
@@ -166,7 +166,7 @@ repair that offers to restart.
 ### HACS (Home Assistant 2026.10 and older)
 
 1. HACS → **Integrations** → **⋮** → **Custom repositories**.
-2. Add `https://github.com/bob-laz/aps-csv-ha`, category **Integration**.
+2. Add `https://github.com/bob-laz/ha-aps-usage`, category **Integration**.
 3. Download **APS Usage**, then restart Home Assistant.
 
 An existing HACS install moves to the Marketplace by itself when you upgrade to 2026.11.
@@ -183,7 +183,7 @@ Both versions use the same `aps_usage` domain, so only one can be installed.
 
 ### Manual installation
 
-1. Download the source code of the [latest release](https://github.com/bob-laz/aps-csv-ha/releases/latest) and unzip it.
+1. Download the source code of the [latest release](https://github.com/bob-laz/ha-aps-usage/releases/latest) and unzip it.
 2. Copy the `custom_components/aps_usage/` folder into your Home Assistant config directory:
    ```
    config/
@@ -197,9 +197,9 @@ Both versions use the same `aps_usage` domain, so only one can be installed.
 > ```bash
 > VERSION=0.6.0  # the latest release
 > mkdir -p /config/custom_components/aps_usage
-> curl -sL https://github.com/bob-laz/aps-csv-ha/archive/refs/tags/v$VERSION.tar.gz \
+> curl -sL https://github.com/bob-laz/ha-aps-usage/archive/refs/tags/v$VERSION.tar.gz \
 >   | tar xz -C /config/custom_components/aps_usage --strip-components=3 \
->     aps-csv-ha-$VERSION/custom_components/aps_usage
+>     ha-aps-usage-$VERSION/custom_components/aps_usage
 > ```
 > Then restart HA.
 
@@ -442,7 +442,7 @@ far and outage sensors show unknown until APS has answered, usually a few second
   first 30 days.
 - **No solar data:** solar generation and energy sent to the grid are not shown, and accounts
   with solar are untested, because the maintainer doesn't have one. If you do and would like
-  to help add it, please [open an issue](https://github.com/bob-laz/aps-csv-ha/issues).
+  to help add it, please [open an issue](https://github.com/bob-laz/ha-aps-usage/issues).
 - **Read-only:** you can't pay a bill, change your rate plan or report an outage.
 - **Unofficial:** APS offers no public API, so a change at APS can stop updates until the
   integration is updated.
