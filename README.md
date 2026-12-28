@@ -118,7 +118,7 @@ Blindly clearing a live tracker at statement arrival can discard an early peak.
 | Statement | Billing days, read type, average temperature, beginning and ending balances, payments, adjustments, corrections, current charges, ready and past-due flags |
 | Payments | New charges, last payment date, late charge date, AutoPay enrollment, withdrawal date and amount, budget billing enrollment |
 | Service | Service start and rate plan effective date |
-| Optional (disabled by default) | Year-ago bill usage and charges, overnight usage, estimated kWh by period, estimated energy charge, total and per-period energy charges |
+| Optional (disabled by default) | Year-ago bill usage and charges, overnight usage, estimated kWh by period, energy charge, estimated energy charge |
 
 AutoPay, budget billing, online bill, payment status, power outage, and estimated or missing
 readings show worded states. The outage, payment status and missing readings entities have
