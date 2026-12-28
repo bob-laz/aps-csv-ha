@@ -27,7 +27,7 @@ ruff() { uv run --quiet --locked --only-group lint ruff "$@"; }
 # Each Home Assistant version has its own environment.
 python() {
   if [ "$ha" = minimum ]; then
-    uv run --quiet --locked --project tests/minimum --python 3.13 python "$@"
+    uv run --quiet --locked --project tests/minimum python "$@"
   else
     uv run --quiet --locked --no-default-groups --group homeassistant python "$@"
   fi

@@ -1,7 +1,7 @@
 """Exercise real Home Assistant registries with a mocked HTTP client.
 
 Run from the repository root with PYTHONPATH=. python tests/registry_smoke.py.
-Uses Home Assistant 2026.2 bootstrap internals and only temporary storage.
+Uses Home Assistant bootstrap internals and only temporary storage.
 """
 
 import asyncio

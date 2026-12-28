@@ -105,7 +105,7 @@ def range_usage(rows: list[Any]) -> dict[datetime, float]:
         kwh = number(row.get("Usg")) if isinstance(row, dict) else None
         try:
             start = datetime.fromisoformat(row["Dt"])
-        except (KeyError, TypeError, ValueError):
+        except KeyError, TypeError, ValueError:
             continue
         if kwh is None or kwh < 0 or start.tzinfo:
             continue

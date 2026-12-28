@@ -139,7 +139,7 @@ are estimates and should not be summed across days.
 
 ## Requirements
 
-- Home Assistant **2026.2** or newer
+- Home Assistant **2026.9** or newer
 - An active **APS.com account** (aps.com login credentials)
 - Nothing extra to install: the `cryptography` package it uses ships with Home Assistant
 

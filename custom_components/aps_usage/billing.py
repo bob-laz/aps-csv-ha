@@ -47,7 +47,7 @@ def number(value: Any) -> float | None:
         return None
     try:
         result = float(value)
-    except (OverflowError, TypeError, ValueError):
+    except OverflowError, TypeError, ValueError:
         return None
     return result if math.isfinite(result) else None
 
