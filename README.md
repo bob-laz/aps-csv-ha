@@ -283,6 +283,18 @@ The integration polls APS **once per hour**. APS updates usage data daily (not r
 
 ---
 
+## Removing the Integration
+
+1. Go to **Settings → Devices & Services → APS Usage**.
+2. Open the **⋮** menu next to your account and select **Delete**. This removes its device and entities, and the saved APS login.
+3. To remove the files too, uninstall **APS Usage** in the Marketplace or HACS (or delete `config/custom_components/aps_usage/` after a manual install), then restart Home Assistant.
+
+The imported hourly history stays in Home Assistant's database. To delete it, open **Settings → Tools → Statistics** (**Developer tools → Statistics** in older versions), select the statistics whose IDs start with `aps_usage:`, and choose **Delete selected statistics**. This can't be undone.
+
+If you used these statistics in the Energy dashboard, remove them there as well.
+
+---
+
 ## Troubleshooting
 
 ### "Invalid Auth" error during setup

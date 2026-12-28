@@ -1,0 +1,66 @@
+"""Hourly coordinator for APS usage and billing."""
+
+from __future__ import annotations
+
+import logging
+from datetime import timedelta
+from typing import Any
+
+import aiohttp
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+
+from .api import APSAuthError, APSInvalidCredentials, APSUsageAPI, APSUsageData
+from .billing import parse_date
+from .const import DAYS_OF_HISTORY, DOMAIN, UPDATE_INTERVAL_SECONDS
+
+_LOGGER = logging.getLogger(__name__)
+
+type APSConfigEntry = ConfigEntry[APSDataCoordinator]
+
+
+class APSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+    """Coordinator fetching both usage and financial data on a schedule."""
+
+    def __init__(
+        self, hass: HomeAssistant, entry: APSConfigEntry, api: APSUsageAPI
+    ) -> None:
+        self.api = api
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=entry,
+            name=DOMAIN,
+            update_interval=timedelta(seconds=UPDATE_INTERVAL_SECONDS),
+        )
+
+    async def _async_update_data(self) -> dict[str, Any]:
+        """Fetch usage + financial data and return combined dict."""
+        try:
+            usage: APSUsageData = await self.api.get_daily_usage(DAYS_OF_HISTORY)
+            financial: dict = await self.api.get_financial_data()
+            usage.cycle_start = financial.get("bill_segment_end_date")
+            financial.update(usage.cycle_peak())
+            financial["latest_usage_date"] = parse_date(usage.latest_date)
+            # Attach rate plan from usage data
+            financial["rate_plan"] = next(
+                (
+                    row["effRateSchedule"]
+                    for row in reversed(usage.series)
+                    if row.get("effRateSchedule")
+                ),
+                None,
+            )
+            return {"usage": usage, "financial": financial}
+        except APSInvalidCredentials as err:
+            # Stops polling, so a changed password is not retried until APS locks
+            # the account, and asks the user for the new one.
+            raise ConfigEntryAuthFailed(str(err)) from err
+        except APSAuthError as err:
+            raise UpdateFailed(f"APS authentication error: {err}") from err
+        except aiohttp.ClientError as err:
+            raise UpdateFailed(f"APS connection error: {err}") from err
+        except Exception as err:
+            raise UpdateFailed(f"APS unexpected error: {err}") from err

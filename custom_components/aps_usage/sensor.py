@@ -12,25 +12,23 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfEnergy, UnitOfPower, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from . import APSDataCoordinator
 from .api import APSUsageData
 from .billing import parse_date
-from .const import DOMAIN
+from .coordinator import APSConfigEntry, APSDataCoordinator
 from .entity import APSEntity
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: APSConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up APS Usage sensors."""
-    coordinator: APSDataCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
     async_add_entities(
         [
             APSYesterdayKwhSensor(coordinator, entry),
@@ -84,7 +82,7 @@ class APSYesterdayKwhSensor(_APSBase):
     _attr_icon = "mdi:lightning-bolt"
     _attr_suggested_display_precision = 2
 
-    def __init__(self, coordinator: APSDataCoordinator, entry: ConfigEntry) -> None:
+    def __init__(self, coordinator: APSDataCoordinator, entry: APSConfigEntry) -> None:
         super().__init__(coordinator, entry, "yesterday_kwh")
 
     @property
@@ -103,7 +101,7 @@ class APSCurrentCycleKwhSensor(_APSBase):
     _attr_icon = "mdi:home-lightning-bolt"
     _attr_suggested_display_precision = 2
 
-    def __init__(self, coordinator: APSDataCoordinator, entry: ConfigEntry) -> None:
+    def __init__(self, coordinator: APSDataCoordinator, entry: APSConfigEntry) -> None:
         super().__init__(coordinator, entry, "current_cycle_kwh")
 
     @property
@@ -134,7 +132,7 @@ class APSThirtyDayKwhSensor(_APSBase):
     _attr_icon = "mdi:calendar-month"
     _attr_suggested_display_precision = 2
 
-    def __init__(self, coordinator: APSDataCoordinator, entry: ConfigEntry) -> None:
+    def __init__(self, coordinator: APSDataCoordinator, entry: APSConfigEntry) -> None:
         super().__init__(coordinator, entry, "thirty_day_kwh")
 
     @property
@@ -152,7 +150,7 @@ class APSOnPeakYesterdaySensor(_APSBase):
     _attr_icon = "mdi:lightning-bolt-circle"
     _attr_suggested_display_precision = 2
 
-    def __init__(self, coordinator: APSDataCoordinator, entry: ConfigEntry) -> None:
+    def __init__(self, coordinator: APSDataCoordinator, entry: APSConfigEntry) -> None:
         super().__init__(coordinator, entry, "on_peak_yesterday")
 
     @property
@@ -170,7 +168,7 @@ class APSOffPeakYesterdaySensor(_APSBase):
     _attr_icon = "mdi:lightning-bolt-outline"
     _attr_suggested_display_precision = 2
 
-    def __init__(self, coordinator: APSDataCoordinator, entry: ConfigEntry) -> None:
+    def __init__(self, coordinator: APSDataCoordinator, entry: APSConfigEntry) -> None:
         super().__init__(coordinator, entry, "off_peak_yesterday")
 
     @property
@@ -188,7 +186,7 @@ class APSBalanceSensor(_APSBase):
     _attr_icon = "mdi:currency-usd"
     _attr_suggested_display_precision = 2
 
-    def __init__(self, coordinator: APSDataCoordinator, entry: ConfigEntry) -> None:
+    def __init__(self, coordinator: APSDataCoordinator, entry: APSConfigEntry) -> None:
         super().__init__(coordinator, entry, "balance")
 
     @property
@@ -220,7 +218,7 @@ class APSDueDateSensor(_APSBase):
     _attr_device_class = SensorDeviceClass.DATE
     _attr_icon = "mdi:calendar-clock"
 
-    def __init__(self, coordinator: APSDataCoordinator, entry: ConfigEntry) -> None:
+    def __init__(self, coordinator: APSDataCoordinator, entry: APSConfigEntry) -> None:
         super().__init__(coordinator, entry, "due_date")
 
     @property
@@ -238,7 +236,7 @@ class APSLastPaymentSensor(_APSBase):
     _attr_icon = "mdi:check-circle"
     _attr_suggested_display_precision = 2
 
-    def __init__(self, coordinator: APSDataCoordinator, entry: ConfigEntry) -> None:
+    def __init__(self, coordinator: APSDataCoordinator, entry: APSConfigEntry) -> None:
         super().__init__(coordinator, entry, "last_payment")
 
     @property
@@ -395,7 +393,7 @@ class APSDetailSensor(APSEntity, SensorEntity):
     def __init__(
         self,
         coordinator: APSDataCoordinator,
-        entry: ConfigEntry,
+        entry: APSConfigEntry,
         description: APSDescription,
     ) -> None:
         super().__init__(coordinator, entry, description.key)

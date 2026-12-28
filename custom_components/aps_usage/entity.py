@@ -1,11 +1,10 @@
 """Device shared by all platforms for a configured APS service."""
 
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from . import APSDataCoordinator
 from .const import DOMAIN
+from .coordinator import APSConfigEntry, APSDataCoordinator
 
 
 class APSEntity(CoordinatorEntity[APSDataCoordinator]):
@@ -14,7 +13,7 @@ class APSEntity(CoordinatorEntity[APSDataCoordinator]):
     _attr_has_entity_name = True
 
     def __init__(
-        self, coordinator: APSDataCoordinator, entry: ConfigEntry, key: str
+        self, coordinator: APSDataCoordinator, entry: APSConfigEntry, key: str
     ) -> None:
         super().__init__(coordinator)
         self._attr_unique_id = f"{entry.entry_id}_{key}"

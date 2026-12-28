@@ -154,7 +154,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
     async def test_rejected_password_stops_polling_and_asks(self):
         await self.submit()
         [entry] = self.entries()
-        coordinator = self.hass.data[DOMAIN][entry.entry_id]
+        coordinator = entry.runtime_data
         self.assertIsNotNone(coordinator._unsub_refresh)
 
         # An outage keeps polling and asks nothing.
@@ -198,7 +198,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         await self.submit()
         [entry] = self.entries()
         self.usage.side_effect = APSInvalidCredentials("rejected")
-        await self.hass.data[DOMAIN][entry.entry_id].async_refresh()
+        await entry.runtime_data.async_refresh()
         await self.hass.async_block_till_done()
         [prompt] = self.prompts()
         self.account = "account-2"
