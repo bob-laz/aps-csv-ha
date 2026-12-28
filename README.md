@@ -13,7 +13,11 @@ A custom Home Assistant integration for **Arizona Public Service (APS)** custome
 One **APS Usage** service device groups the entities for each configured entry.
 The original eight sensors retain their entry-scoped unique IDs. Existing
 installations can keep their entity IDs, history and dashboard references.
-These are the original sensors:
+New installs on recent Home Assistant versions put the device name in front of
+every entity ID, such as `sensor.aps_usage_aps_yesterday_kwh`. Entities added
+after the original eight use that form on upgraded installs too. Check the
+device's entity list for the exact IDs. The original sensors, with the IDs that
+upgraded installs keep:
 
 | Sensor | Entity ID | Unit | Description |
 |--------|-----------|------|-------------|
@@ -31,15 +35,16 @@ entities use the same coordinator and existing API responses.
 
 ### Billing dates and demand
 
-- **APS Bill segment end date** (`sensor.aps_bill_segment_end_date`) reports the
+- **APS Bill segment end date** (`sensor.aps_usage_aps_bill_segment_end_date`) reports the
   latest posted meter-read boundary for the active service agreement and
   service point. No yearly schedule or fixed day of the month is needed.
   This date can arrive after the read. APS did not supply the next scheduled
   read in the responses tested.
 - **APS Last bill date** and **APS Last billing period days** describe the
   latest account statement. The integration requires a unique active service
-  match and rejects future dates. For a single service, a conflicting bill
-  date leaves the boundary unknown. Account-wide amounts can cover multiple
+  match and rejects future dates. A bill can be issued up to 14 days after the
+  meter read. For a single service, a longer gap means the posted read is out
+  of date, so the boundary is unknown. Account-wide amounts can cover multiple
   services.
 - **Current billing cycle kWh** includes reported daily usage from the
   confirmed boundary date onward. This is an estimate at daily resolution.
@@ -68,7 +73,8 @@ Blindly clearing a live tracker at statement arrival can discard an early peak.
 | Optional (disabled by default) | Overnight usage, estimated kWh by period, estimated energy charge, total and per-period energy charges |
 
 Use the device's entity list to enable optional fields when APS supplies them.
-Blank values remain unknown. Zero is a reading. Yesterday uses the previous
+Blank values remain unknown. Zero is a reading, except for the last bill's
+average temperature, where APS sends 0 when it has no value. Yesterday uses the previous
 Arizona calendar date, including on holidays. Monetary values are in USD.
 Daily charge fields may be empty for the entire plan. Cycle demand charges
 are estimates and should not be summed across days.

@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import math
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 ARIZONA = ZoneInfo("America/Phoenix")
+
+# Bills can be issued some days after the meter read. A bill much newer than the
+# posted read means APS has not posted that cycle's read yet.
+MAX_ISSUE_DELAY = timedelta(days=14)
 
 
 def parse_date(value: Any) -> date | None:
@@ -75,9 +79,10 @@ def billing_details(
     issued = parse_date(latest.get("billDate"))
     days = number(latest.get("billPeriodbillingDays"))
     # Never infer a meter read from the issue date or the usage chart's markers.
+    if end and end > today:
+        end = None
     # An account-level bill is only a cross-check on a single active service.
-    conflict = len(services) == 1 and issued is not None and issued != end
-    if end is None or end > today or conflict:
+    if end and issued and len(services) == 1 and issued - end > MAX_ISSUE_DELAY:
         end = None
 
     return {
@@ -90,7 +95,8 @@ def billing_details(
         "bill_past_due": flag(latest.get("isBillPastDue")),
         "bill_ready": flag(latest.get("isBillReadyForview")),
         "late_payment_charge_date": parse_date(latest.get("latePayChargeDate")),
-        "bill_average_temperature": number(latest.get("averageTemperature")),
+        # APS sends 0 when it has no temperature for the bill.
+        "bill_average_temperature": number(latest.get("averageTemperature")) or None,
         "bill_beginning_balance": number(latest.get("billBeginingBalanceAmount")),
         "bill_payments": number(latest.get("billTotalPaymentAmount")),
         "bill_adjustments": number(latest.get("billTotalAdjustmentsAmount")),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import logging
 import urllib.parse
 from datetime import date, datetime, timedelta
@@ -56,6 +57,25 @@ def _encrypt_password(password: str) -> str:
     assert isinstance(public_key, RSAPublicKey)
     encrypted = public_key.encrypt(password.encode("utf-8"), padding.PKCS1v15())
     return base64.b64encode(encrypted).decode("utf-8")
+
+
+def _token_lifetime(token: str) -> int | None:
+    """Return the seconds between a JWT's issue and expiry times."""
+    try:
+        body = token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        return int(claims["exp"] - claims.get("iat", claims.get("nbf")))
+    except (IndexError, KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def _cookie_lifetimes(*responses: aiohttp.ClientResponse) -> dict[str, str]:
+    """Return cookie names and expiry settings, never their values."""
+    return {
+        name: cookie["max-age"] or cookie["expires"] or "session"
+        for resp in responses
+        for name, cookie in resp.cookies.items()
+    }
 
 
 class APSAuthError(Exception):
@@ -235,9 +255,14 @@ class APSUsageAPI:
                     f"Login blocked/failed (HTTP {resp.status}). "
                     "APS may be rate-limiting — try again in a few minutes."
                 )
-            import json as _json
-
-            data: dict[str, Any] = _json.loads(raw)
+            data: dict[str, Any] = json.loads(raw)
+            # Names and expiry only: this shows whether APS offers a refresh token.
+            _LOGGER.debug(
+                "APS: Login fields=%s claims=%s cookies=%s",
+                sorted(data),
+                sorted(data["Claims"]) if isinstance(data.get("Claims"), dict) else [],
+                _cookie_lifetimes(resp),
+            )
 
         if not data.get("isLoginSuccess"):
             raise APSAuthError(
@@ -259,7 +284,11 @@ class APSUsageAPI:
             },
             allow_redirects=True,
         ) as resp:
-            _LOGGER.debug("APS: Session established (HTTP %s)", resp.status)
+            _LOGGER.debug(
+                "APS: Session established (HTTP %s) cookies=%s",
+                resp.status,
+                _cookie_lifetimes(*resp.history, resp),
+            )
 
         # Step 3: Get all user details (token + SASP data)
         await self._fetch_user_details()
@@ -283,11 +312,9 @@ class APSUsageAPI:
         if not raw or not raw.strip():
             raise APSAuthError("GetAllUserDetails returned empty response.")
 
-        import json as _json
-
         try:
-            full: dict[str, Any] = _json.loads(raw.lstrip("\ufeff"))
-        except _json.JSONDecodeError as err:
+            full: dict[str, Any] = json.loads(raw.lstrip("\ufeff"))
+        except json.JSONDecodeError as err:
             raise APSAuthError("APS account response was not JSON") from err
 
         details = full.get("Details", {})
@@ -306,6 +333,12 @@ class APSUsageAPI:
             )
         if token.lower().startswith("bearer "):
             token = token[7:]
+
+        _LOGGER.debug(
+            "APS: Profile fields=%s token lifetime=%s s",
+            sorted(profile),
+            _token_lifetime(token),
+        )
 
         self._b2c_access_token = token
         self._token_expiry = datetime.now() + timedelta(minutes=55)
@@ -464,11 +497,9 @@ class APSUsageAPI:
             resp.raise_for_status()
             raw = await resp.text()
 
-        import json as _json
-
         try:
-            full = _json.loads(raw.lstrip("\ufeff"))
-        except _json.JSONDecodeError as err:
+            full = json.loads(raw.lstrip("\ufeff"))
+        except json.JSONDecodeError as err:
             raise APSApiError("Invalid APS financial response") from err
 
         if not isinstance(full, dict) or not full.get("Details"):

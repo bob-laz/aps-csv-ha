@@ -1,8 +1,10 @@
 """Offline APS tests. All examples are synthetic."""
 
+import base64
 import json
 import unittest
 from datetime import date, datetime
+from http.cookies import SimpleCookie
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -94,7 +96,7 @@ class BillingTests(unittest.TestCase):
             [service(), service()],
             [service("invalid")],
             [service("2027-03-01")],
-            [service("2027-02-06")],
+            [service("2027-01-08")],
         ]:
             with self.subTest(records=records):
                 self.assertIsNone(
@@ -148,8 +150,21 @@ class BillingTests(unittest.TestCase):
         parsed = billing_details(
             account(service(), issued="2027-02-09"), "a", "p", TODAY
         )
-        self.assertIsNone(parsed["bill_segment_end_date"])
+        self.assertEqual(parsed["bill_segment_end_date"], date(2027, 2, 8))
         self.assertEqual(parsed["bill_date"], date(2027, 2, 9))
+        for issued, expected in (
+            ("2027-01-08", date(2027, 2, 8)),  # read posted before its bill
+            ("", date(2027, 2, 8)),
+            ("2027-02-22", date(2027, 2, 8)),
+            ("2027-02-23", None),  # read is too old for this bill
+        ):
+            with self.subTest(issued=issued):
+                self.assertEqual(
+                    billing_details(account(service(), issued=issued), "a", "p", TODAY)[
+                        "bill_segment_end_date"
+                    ],
+                    expected,
+                )
 
     def test_realistic_statement_markers_and_late_posting(self):
         usage = usage_data()
@@ -187,6 +202,11 @@ class BillingTests(unittest.TestCase):
         self.assertEqual(parsed["service_start"], date(2025, 1, 1))
         self.assertEqual(parsed["rate_plan_start"], date(2025, 1, 2))
         self.assertEqual(parsed["bill_average_temperature"], 57)
+        for blank in ("0", 0, "0.0", ""):
+            bill["averageTemperature"] = blank
+            self.assertIsNone(
+                billing_details(data, "a", "p", TODAY)["bill_average_temperature"]
+            )
         self.assertEqual(parsed["bill_adjustments"], -2.23)
         self.assertTrue(parsed["bill_ready"])
         self.assertEqual(parsed["bill_corrections"], 0)
@@ -377,6 +397,36 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
                 response.text = AsyncMock(return_value=raw)
                 with self.assertRaises(APSApiError):
                     await api.get_financial_data()
+
+    async def test_sign_in_diagnostics_never_log_values(self):
+        def reply(payload, cookie):
+            response = MagicMock(status=200, history=())
+            response.text = AsyncMock(return_value=json.dumps(payload))
+            response.cookies = SimpleCookie(cookie)
+            context = MagicMock()
+            context.__aenter__ = AsyncMock(return_value=response)
+            context.__aexit__ = AsyncMock(return_value=None)
+            return context
+
+        body = base64.urlsafe_b64encode(b'{"iat": 100, "exp": 3700}').decode()
+        token = f"SECRET.{body}.SECRET"
+        session = MagicMock()
+        session.post.return_value = reply(
+            {"isLoginSuccess": True, "Claims": {"refresh_token": "SECRET"}},
+            "auth=SECRET; Max-Age=1200",
+        )
+        session.get.side_effect = [
+            reply({}, "sid=SECRET"),
+            reply({"Details": {"profileData": {"B2C_AccessToken": token}}}, ""),
+        ]
+        api = APSUsageAPI(session, "SECRET", "SECRET")
+        with self.assertLogs("custom_components.aps_usage.api", "DEBUG") as logs:
+            await api.authenticate()
+        output = "\n".join(logs.output)
+        for expected in ("refresh_token", "'auth': '1200'", "'sid': 'session'", "3600"):
+            self.assertIn(expected, output)
+        self.assertNotIn("SECRET", output)
+        self.assertNotIn(body, output)
 
     async def test_setup_unload_and_reload(self):
         from homeassistant.const import Platform
