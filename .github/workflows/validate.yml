@@ -26,12 +26,21 @@ jobs:
     name: HACS
     runs-on: ubuntu-latest
     steps:
+      # HACS reports an invalid hacs.json when GitHub fails to serve the file, which
+      # happens now and then right after a merge. A real problem fails twice.
       - uses: hacs/action@main
-        with:
+        id: hacs
+        continue-on-error: true
+        with: &hacs
           category: integration
           comment: false
           # Repository settings that only matter for listing in the public catalog
           ignore: topics
+      - run: sleep 30
+        if: steps.hacs.outcome == 'failure'
+      - uses: hacs/action@main
+        if: steps.hacs.outcome == 'failure'
+        with: *hacs
 
   lint:
     name: Lint
