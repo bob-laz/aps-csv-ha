@@ -19,6 +19,7 @@ from homeassistant.helpers.recorder import async_initialize_recorder
 from homeassistant.util import slugify
 
 from custom_components.aps_usage.api import APSUsageAPI
+from custom_components.aps_usage.statistics import APSStatistics
 
 
 async def main():
@@ -62,9 +63,9 @@ async def main():
                 "get_daily_usage",
                 new=AsyncMock(side_effect=lambda *_: t.usage_data()),
             ),
-            patch.object(
-                APSUsageAPI, "get_hourly_usage", new=AsyncMock(return_value={})
-            ),
+            # statistics_smoke.py covers the import. Left running here, it would read
+            # the database while the test shuts it down.
+            patch.object(APSStatistics, "async_update", new=AsyncMock()),
             patch.object(
                 APSUsageAPI,
                 "get_financial_data",
