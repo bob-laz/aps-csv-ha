@@ -32,7 +32,7 @@
     "abort": {
       "already_configured": "This APS account is already configured.",
       "reauth_successful": "The new APS password works and has been saved.",
-      "wrong_account": "This login now belongs to a different APS account, so the password was not saved. To use the new account, add the integration again."
+      "wrong_account": "This login now belongs to a different APS account, so the password was not saved. To use the new account, delete this entry and add the integration again."
     }
   },
   "entity": {
