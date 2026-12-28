@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+build/
+dist/
+*.egg-info/
+
+# Virtual environments (uv.lock and .python-version belong in git)
+.venv*/
+venv/
+
+# Tool caches
+.ruff_cache/
+.uv-cache/
+.pytest_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# Local Home Assistant configuration and data
+/config/
+.storage/
+home-assistant.log*
+home-assistant_v2.db*
+*.db
+*.db-shm
+*.db-wal
+
+# Credentials
+.env
+.env.*
+!.env.example
+secrets.yaml
+*.pem
+*.key
+
+# Captured APS data, which contains account details and sign-in tokens
+*.har
+*.csv
+/captures/

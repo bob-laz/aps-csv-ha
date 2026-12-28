@@ -21,21 +21,22 @@ All in `custom_components/aps_usage/`:
 
 ## Checks
 
-CI (`.github/workflows/validate.yml`) runs these, plus hassfest and HACS validation. Use
-a Python environment with `homeassistant` and the recorder's requirements; the workflow
-shows how to build one. Run from the repository root:
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run:
 
 ```bash
-export PYTHONPATH=.
-uvx ruff@0.17.8 check custom_components tests
-uvx ruff@0.17.8 format --check custom_components tests
-python -m unittest discover -s tests
-python tests/registry_smoke.py
-python tests/statistics_smoke.py
+scripts/check        # everything, on the oldest supported and the latest Home Assistant
+scripts/check fix    # apply lint fixes and formatting
+scripts/check help   # single checks, such as "unit" or "registry minimum"
 ```
 
-Code must work on the oldest supported Home Assistant version and the latest one. The
-minimum is set in both `hacs.json` and the workflow; change them together.
+uv downloads Python and both Home Assistant versions the first time. CI
+(`.github/workflows/validate.yml`) runs the same script, plus hassfest and HACS
+validation. Run every check before opening a pull request.
+
+Tool versions are in `pyproject.toml` and locked in `uv.lock`; never edit the lock by
+hand. To test against a newer Home Assistant, run `uv lock --upgrade-package
+homeassistant`. The oldest supported version is set in both `hacs.json` and the
+`ha-minimum` group; change them together.
 
 ## Conventions
 
