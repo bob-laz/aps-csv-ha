@@ -200,6 +200,17 @@ makes one request per day of usage. After that, new days are added as APS posts
 them, and the last three days are read again when APS changes a daily total. Hours
 missing from a partial day are stored as 0 until APS fills them in.
 
+One more request adds older hours to **APS hourly usage**, up to a year back but not
+from before your service began. This happens once, also for an existing install, and
+moves the stored sums up without changing any hour's usage. The older hours:
+
+- have no on-peak and off-peak split, so the other three statistics start later
+- can include hours that APS estimated, which it does not mark here
+- are about 0.1 to 0.3% higher than the daily totals, because APS rounds them less
+- are left out, not stored as 0, where APS has none
+
+If that request fails, it is tried again a day later or after a restart.
+
 In the Energy dashboard, use either the total or the separate periods, and do not
 add them next to another meter that measures the same usage: it would be counted
 twice.
@@ -355,7 +366,7 @@ This integration was reverse-engineered from the APS website (`aps.com`) and the
 
 - The response contains a `series` array (one entry per day) with `totalUsage`, `onPeakUsage`, `offPeakUsage`, temperature, and charge amounts, plus `billCycleDates` (unverified chart markers).
 
-- Hourly readings come from `gethourlyusagecharges` on the same host, which takes a single `date`.
+- Hourly readings come from `gethourlyusagecharges` on the same host, which takes a single `date`. Older ones come from `customeraccountservices/v1/getsimpleusagedata`, one request for up to 365 days of total usage.
 
 ### Financial Data
 - Extracted from the `GetAllUserDetails` response, or from `customeraccountservices/v1/GetAccountDetails` on `mobi.aps.com` after a token refresh — `getAccountFinancialDetails` contains `currentBalance`, `dueDt`, `lastPayAmt`, `lastPayDt`, and `newCharges`.

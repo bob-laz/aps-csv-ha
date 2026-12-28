@@ -13,3 +13,8 @@ DAYS_OF_HISTORY = 60
 STATS_BACKFILL_DAYS = 30
 STATS_RECHECK_DAYS = 3
 STATS_REQUEST_DELAY_SECONDS = 1
+
+# Older hours come from one request that covers up to this many days. It has no
+# on-peak and off-peak split. A failure is tried again after the given time.
+STATS_HISTORY_DAYS = 365
+STATS_HISTORY_RETRY_SECONDS = 86400

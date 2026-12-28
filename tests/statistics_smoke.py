@@ -4,31 +4,170 @@ Run from the repository root with PYTHONPATH=. python tests/statistics_smoke.py.
 """
 
 import asyncio
+import logging
+import os
 import tempfile
-from datetime import date, timedelta
+import traceback
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import test_statistics as t
 from homeassistant import bootstrap, config_entries, core, loader, setup
 from homeassistant.components.recorder import get_instance
+from homeassistant.components.recorder import statistics as recorder_statistics
 from homeassistant.components.recorder.statistics import statistics_during_period
 from homeassistant.helpers.recorder import async_initialize_recorder
 from homeassistant.util import dt as dt_util
 
 from custom_components.aps_usage.api import APSApiError, APSUsageData
+from custom_components.aps_usage.billing import ARIZONA
+from custom_components.aps_usage.const import STATS_BACKFILL_DAYS
 from custom_components.aps_usage.statistics import APSStatistics
 
 DAY1 = date(2027, 2, 20)
 
 
-def usage(totals):
+def usage(totals, account="1234567890", first=DAY1):
     series = [
-        {"date": (DAY1 + timedelta(days=i)).isoformat(), "totalUsage": total}
+        {"date": (first + timedelta(days=i)).isoformat(), "totalUsage": total}
         for i, total in enumerate(totals)
     ]
-    today = DAY1 + timedelta(days=len(totals))
-    return APSUsageData(series, [], "1234567890", "a", "p", "", "", today)
+    today = first + timedelta(days=len(totals))
+    return APSUsageData(series, [], account, "a", "p", "", "", today)
+
+
+def year_of_hours(start, end, skip=()):
+    """Newest first, like APS. Slightly above the daily readings."""
+    hours = [
+        datetime.combine(start, datetime.min.time()) + timedelta(hours=n)
+        for n in range(((end - start).days + 1) * 24)
+    ]
+    return [
+        {"Dt": hour.isoformat(), "Usg": 1.0012, "Dm": 1.0012}
+        for hour in reversed(hours)
+        if hour.date() not in skip
+    ]
+
+
+def ranged_api(answer):
+    """An API whose daily requests always work, with the given yearly answer."""
+    api = MagicMock()
+    api.get_hourly_usage = AsyncMock(side_effect=lambda _: t.day_response())
+    api.get_hourly_range = AsyncMock(side_effect=answer)
+    return api
+
+
+async def check_history(hass, stored):
+    """Older total usage goes in front of what is stored."""
+    days = STATS_BACKFILL_DAYS
+    today = DAY1 + timedelta(days=days)
+    start = today - timedelta(days=365)
+    before = (DAY1 - start).days * 24  # hours older than the stored days
+    year = [24] * days
+
+    def check(rows, older=before):
+        assert len(rows) == older + days * 24, len(rows)
+        assert abs(rows[-1]["sum"] - (older * 1.0012 + days * 24)) < 0.01
+        assert all(row["change"] > 0 for row in rows)
+        assert [row["state"] for row in rows[-days * 24 :]] == [1] * days * 24
+
+    # Fresh install: 30 daily requests with periods, and one for the rest.
+    api = ranged_api(year_of_hours)
+    stats = APSStatistics(hass, api, "example")
+    await stats.async_update(usage(year, "fresh"))
+    rows = await stored("usage", "fresh")
+    check(rows)
+    first = dt_util.utc_from_timestamp(rows[0]["start"]).astimezone(ARIZONA)
+    assert first == datetime.combine(start, datetime.min.time(), ARIZONA)
+    assert api.get_hourly_usage.await_count == days
+    api.get_hourly_range.assert_awaited_once_with(start, DAY1)
+    # No periods are made up for the older hours.
+    assert len(await stored("on_peak", "fresh")) == days * 24
+
+    # A second run, a restart and the next day never ask or add again.
+    await stats.async_update(usage(year, "fresh"))
+    for total in (year, [*year, 24]):
+        stats = APSStatistics(hass, api, "example")
+        await stats.async_update(usage(total, "fresh"))
+    api.get_hourly_range.assert_awaited_once()
+    rows = await stored("usage", "fresh")
+    assert len(rows) == before + (days + 1) * 24
+    assert abs(rows[-1]["sum"] - (before * 1.0012 + (days + 1) * 24)) < 0.01
+
+    # An existing install: a failed request, then a write that fails partway.
+    api = ranged_api(APSApiError("down"))
+    await APSStatistics(hass, api, "example").async_update(usage(year, "existing"))
+    api.get_hourly_range.side_effect = year_of_hours
+    existing = await stored("usage", "existing")
+    on_peak = await stored("on_peak", "existing")
+    assert len(existing) == days * 24
+    insert = recorder_statistics._insert_statistics
+    calls = 0
+
+    def fail_later(*args):
+        nonlocal calls
+        calls += 1
+        if calls > 100:
+            raise RuntimeError("disk full")
+        return insert(*args)
+
+    logging.disable(logging.CRITICAL)
+    with patch.object(recorder_statistics, "_insert_statistics", fail_later):
+        stats = APSStatistics(hass, api, "example")
+        await stats.async_update(usage(year, "existing"))
+        assert await stored("usage", "existing") == existing
+    logging.disable(logging.NOTSET)
+    assert calls == 101
+    # The same instance waits a day. Then, or after a restart, it works.
+    await stats.async_update(usage(year, "existing"))
+    assert api.get_hourly_range.await_count == 2
+    stats._history_due = dt_util.utcnow()
+    await stats.async_update(usage(year, "existing"))
+    check(await stored("usage", "existing"))
+    assert await stored("on_peak", "existing") == on_peak
+
+    # A later revision of a recent day keeps the older hours.
+    api.get_hourly_usage.side_effect = lambda _: t.day_response(kwh=2.0)
+    await stats.async_update(usage([*year[:-1], 48], "existing"))
+    rows = await stored("usage", "existing")
+    assert len(rows) == before + days * 24
+    assert abs(rows[-1]["sum"] - (before * 1.0012 + (days + 1) * 24)) < 0.01
+
+    # Days APS does not have are left out, not stored as zero.
+    gap = {DAY1 - timedelta(days=1), start + timedelta(days=50)}
+    api = ranged_api(lambda a, b: year_of_hours(a, b, gap))
+    stats = APSStatistics(hass, api, "example")
+    await stats.async_update(usage(year, "gap"))
+    check(await stored("usage", "gap"), before - 48)
+
+    # Nothing from before the service began, which may be someone else's usage.
+    moved_in = DAY1 - timedelta(days=10)
+    api = ranged_api(lambda *_: year_of_hours(start, DAY1))
+    stats = APSStatistics(hass, api, "example")
+    await stats.async_update(usage(year, "moved"), moved_in)
+    api.get_hourly_range.assert_awaited_once_with(moved_in, DAY1)
+    check(await stored("usage", "moved"), 240)
+
+    # APS has nothing older: asked once.
+    api = ranged_api(lambda *_: year_of_hours(DAY1, DAY1))
+    stats = APSStatistics(hass, api, "example")
+    await stats.async_update(usage(year, "new"))
+    stats._history_due = stats._history_due and dt_util.utcnow()
+    await stats.async_update(usage(year, "new"))
+    api.get_hourly_range.assert_awaited_once()
+    check(await stored("usage", "new"), 0)
+
+    # Recent hours that did not reach the database stop the import.
+    api = ranged_api(APSApiError("down"))
+    stats = APSStatistics(hass, api, "example")
+    await stats.async_update(usage(year, "lost"))
+    stats._newest = (stats._newest[0] + 3600, stats._newest[1] + 1)
+    stats._history_due = dt_util.utcnow()
+    api.get_hourly_range.side_effect = year_of_hours
+    await stats.async_update(usage(year, "lost"))
+    api.get_hourly_range.assert_awaited_once()
+    check(await stored("usage", "lost"), 0)
 
 
 async def main():
@@ -42,9 +181,9 @@ async def main():
         assert await setup.async_setup_component(hass, "recorder", {})
         await hass.async_start()
 
-        async def stored(key):
-            await get_instance(hass).async_block_till_done()
-            statistic_id = APSStatistics.statistic_id("1234567890", key)
+        async def stored(key, account="1234567890"):
+            await APSStatistics(hass, None, "example")._wait_for_writes()
+            statistic_id = APSStatistics.statistic_id(account, key)
             found = await get_instance(hass).async_add_executor_job(
                 statistics_during_period,
                 hass,
@@ -53,13 +192,14 @@ async def main():
                 {statistic_id},
                 "hour",
                 None,
-                {"state", "sum"},
+                {"state", "sum", "change"},
             )
             rows = found.get(statistic_id, [])
             running = 0
             for row in rows:  # The sum must always match the hours before it.
                 running += row["state"]
-                assert abs(row["sum"] - running) < 0.01, (key, row, running)
+                assert abs(row["sum"] - running) < 0.01 + running * 1e-3, (key, row)
+                assert abs(row["change"] - row["state"]) < 0.002, (key, row)
             return rows
 
         replies = {DAY1 + timedelta(days=i): t.day_response() for i in range(6)}
@@ -71,6 +211,8 @@ async def main():
 
         api = MagicMock()
         api.get_hourly_usage = AsyncMock(side_effect=fetch)
+        # Without the older history, recent days are imported all the same.
+        api.get_hourly_range = AsyncMock(side_effect=APSApiError("down"))
 
         def requested():
             days = [call.args[0].day for call in api.get_hourly_usage.await_args_list]
@@ -131,9 +273,17 @@ async def main():
             await stats.async_update(usage([24, 48, 24, 24, 24, 24]))
             rows = await stored("usage")
             assert len(rows) == 144 and rows[-1]["sum"] == 168
+            # Asked once by each of the two instances, not at every update.
+            assert api.get_hourly_range.await_count == 2
+
+            await check_history(hass, stored)
         print("statistics ok")
         await hass.async_stop(force=True)
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+        os._exit(1)  # The recorder's thread would keep a failed test running.

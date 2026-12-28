@@ -30,11 +30,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: APSConfigEntry) -> bool:
 
     @callback
     def import_statistics() -> None:
-        """Run in the background: the first import makes about 30 requests."""
+        """Run in the background: the first import makes about 31 requests."""
         if coordinator.last_update_success:
             entry.async_create_background_task(
                 hass,
-                statistics.async_update(coordinator.data["usage"]),
+                statistics.async_update(
+                    coordinator.data["usage"],
+                    coordinator.data["financial"].get("service_start"),
+                ),
                 f"{DOMAIN} hourly statistics",
             )
 

@@ -2,11 +2,18 @@
 
 import json
 import unittest
-from datetime import date
+from datetime import UTC, date, datetime
 from unittest.mock import AsyncMock, MagicMock
 
-from custom_components.aps_usage.api import APSUsageAPI
-from custom_components.aps_usage.statistics import APSStatistics, hourly_usage
+import aiohttp
+
+from custom_components.aps_usage.api import APSApiError, APSUsageAPI
+from custom_components.aps_usage.statistics import (
+    ARIZONA,
+    APSStatistics,
+    hourly_usage,
+    range_usage,
+)
 
 
 def label(hour):
@@ -54,6 +61,30 @@ class HourlyTests(unittest.TestCase):
         self.assertEqual(hours["usage"], dict.fromkeys(range(24), 1.0))
         for bad in ({}, {"series": None}, {"series": [None, {"readTime": "x"}]}):
             self.assertEqual(hourly_usage(bad)[0], {})
+
+    def test_range_is_read_by_the_hour(self):
+        rows = [
+            {"Dt": "2027-02-08T17:30:00", "Usg": 0.5},
+            {"Dt": "2027-02-08T17:00:00", "Usg": 0.25},
+            {"Dt": "2027-02-08T17:00:00", "Usg": 0.25},  # sent twice
+            {"Dt": "2027-02-08T00:00:00", "Usg": 0},
+            {"Dt": "2027-02-08T01:00:00", "Usg": -1},
+            {"Dt": "2027-02-08T02:00:00", "Usg": ""},
+            {"Dt": "2027-02-08T03:00:00+00:00", "Usg": 1},
+            {"Dt": "x", "Usg": 1},
+            {"Usg": 1},
+            None,
+        ]
+        self.assertEqual(
+            range_usage(rows),
+            {
+                datetime(2027, 2, 8, 0, tzinfo=ARIZONA): 0,
+                datetime(2027, 2, 8, 17, tzinfo=ARIZONA): 0.75,
+            },
+        )
+        for bad in ([], [None], [{"Dt": "2027-02-08T00:00:00"}]):
+            with self.assertRaises(APSApiError):
+                range_usage(bad)
 
     def test_statistic_id_hides_account_number(self):
         statistic_id = APSStatistics.statistic_id("1234567890", "usage")
@@ -103,6 +134,78 @@ class ServiceAgreementTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("/gethourlyusagecharges?", url)
         self.assertIn("&date=2027-02-23&", url)
         self.assertNotIn("startDate", url)
+
+    async def test_range_request_never_signs_in(self):
+        api = APSUsageAPI(MagicMock(), "example", "example")
+        api.authenticate = AsyncMock()
+        api._refresh = AsyncMock()
+        api._account_id, api._sp_id = "1", "p"
+        api._premises = [{"premiseID": "x"}]
+        response = api._session.request.return_value.__aenter__.return_value
+        good = {
+            "getHourlyUsageDataResponse": {
+                "getHourlyUsageDataRes": {"hourlyUsageDetail": [1]}
+            }
+        }
+        first, last = date(2026, 2, 8), date(2027, 2, 7)
+        # An expired token is not renewed for this.
+        api._b2c_access_token = "SECRET"
+        api._token_expiry = datetime(2026, 1, 1, tzinfo=UTC)
+        with self.assertRaises(APSApiError):
+            await api.get_hourly_range(first, last)
+        api._session.request.assert_not_called()
+
+        api._token_expiry = datetime(2100, 1, 1, tzinfo=UTC)
+        response.status = 200
+        response.text = AsyncMock(return_value=json.dumps(good))
+        self.assertEqual(await api.get_hourly_range(first, last), [1])
+        call = api._session.request.call_args
+        self.assertEqual(call.args[0], "POST")
+        body = call.kwargs["json"]["getSimpleUsageDataRequest"]["getSimpleUsageDataReq"]
+        self.assertEqual(
+            (body["deviceId"], body["startDate"], body["endDate"], body["sASPList"]),
+            ("p", "2026-02-08", "2027-02-07", {"premiseDetailsList": api._premises}),
+        )
+
+        coded = json.dumps(
+            {
+                "getHourlyUsageDataResponse": {
+                    "getHourlyUsageDataRes": {
+                        "hourlyUsageDetail": [],
+                        "returnCode": "SECRET",
+                    }
+                }
+            }
+        )
+        for status, text in (
+            (401, "{}"),
+            (429, ""),
+            (302, ""),
+            (500, "<html>SECRET</html>"),
+            (200, "<html>SECRET</html>"),
+            (200, "[]"),
+            (200, "{}"),
+            (200, '{"getHourlyUsageDataResponse": "SECRET"}'),
+            (200, coded),
+        ):
+            with self.subTest(status=status, text=text):
+                response.status = status
+                response.text = AsyncMock(return_value=text)
+                with (
+                    self.assertLogs("custom_components.aps_usage", "DEBUG") as logs,
+                    self.assertRaises(APSApiError) as caught,
+                ):
+                    await api.get_hourly_range(first, last)
+                self.assertNotIn(
+                    "SECRET", "\n".join(logs.output) + str(caught.exception)
+                )
+        for error in (TimeoutError("SECRET"), aiohttp.ClientError("SECRET")):
+            response.text = AsyncMock(side_effect=error)
+            with self.assertRaises(APSApiError) as caught:
+                await api.get_hourly_range(first, last)
+            self.assertNotIn("SECRET", str(caught.exception))
+        api.authenticate.assert_not_awaited()
+        api._refresh.assert_not_awaited()
 
 
 if __name__ == "__main__":

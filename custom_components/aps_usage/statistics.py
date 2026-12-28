@@ -25,16 +25,19 @@ from homeassistant.components.recorder.statistics import (
     get_last_statistics,
     statistics_during_period,
 )
+from homeassistant.components.recorder.tasks import SynchronizeTask
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import EnergyConverter
 
-from .api import APSUsageAPI, APSUsageData, account_key
+from .api import APSApiError, APSUsageAPI, APSUsageData, account_key
 from .billing import ARIZONA, number
 from .const import (
     DOMAIN,
     STATS_BACKFILL_DAYS,
+    STATS_HISTORY_DAYS,
+    STATS_HISTORY_RETRY_SECONDS,
     STATS_RECHECK_DAYS,
     STATS_REQUEST_DELAY_SECONDS,
 )
@@ -103,6 +106,30 @@ def hourly_usage(response: dict, labels_end: bool | None = None) -> tuple[Hours,
     return (result if USAGE in result else {}), labels_end
 
 
+def range_usage(rows: list) -> dict[datetime, float]:
+    """Read total usage by hour from the request that covers a whole year.
+
+    Its times are the start of the hour, in Arizona time without an offset.
+    """
+    readings: dict[datetime, float] = {}
+    for row in rows:
+        kwh = number(row.get("Usg")) if isinstance(row, dict) else None
+        try:
+            start = datetime.fromisoformat(row["Dt"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if kwh is None or kwh < 0 or start.tzinfo:
+            continue
+        readings[start.replace(tzinfo=ARIZONA)] = kwh
+    if not readings:
+        raise APSApiError("no readable hourly history")
+    hours: dict[datetime, float] = {}
+    for start, kwh in sorted(readings.items()):
+        hour = start.replace(minute=0, second=0, microsecond=0)
+        hours[hour] = hours.get(hour, 0.0) + kwh
+    return hours
+
+
 class APSStatistics:
     """Keeps the hourly statistics of one APS account up to date."""
 
@@ -116,19 +143,27 @@ class APSStatistics:
         # Daily total each complete day had when it was imported. APS revises
         # recent days; a changed total means the hours must be read again.
         self._imported: dict[date, float | None] = {}
+        # Start and sum of the newest hour of the last daily import, to check that it
+        # was stored before older hours are added
+        self._newest: tuple[float, float] | None = None
+        # When to look for older hours again, or None if there are none to add
+        self._history_due: datetime | None = dt_util.utcnow()
 
     @staticmethod
     def statistic_id(account_id: str, key: str) -> str:
         """Stable per account, without exposing the account number."""
         return f"{DOMAIN}:{account_key(account_id)}_{key}"
 
-    async def async_update(self, usage: APSUsageData) -> None:
+    async def async_update(
+        self, usage: APSUsageData, service_start: date | None = None
+    ) -> None:
         """Import new and revised days. Never lets a failure reach the sensors."""
         if self._lock.locked() or not usage.account_id:
             return
         async with self._lock:
             try:
                 await self._update(usage)
+                await self._add_history(usage, service_start)
                 self._failed = False
             except Exception as err:  # noqa: BLE001
                 level = logging.DEBUG if self._failed else logging.WARNING
@@ -143,8 +178,11 @@ class APSStatistics:
         }
         if not totals:
             return
+        await self._wait_for_writes()
         newest = max(totals)
         last = await self._last_day(usage.account_id)
+        if last is None:
+            self._history_due = dt_util.utcnow()  # new, or deleted by the user
         recheck_from = newest - timedelta(days=STATS_RECHECK_DAYS - 1)
         backfill_from = newest - timedelta(days=STATS_BACKFILL_DAYS - 1)
         pending = [
@@ -193,10 +231,100 @@ class APSStatistics:
         if error:
             raise error
 
+    async def _add_history(
+        self, usage: APSUsageData, service_start: date | None
+    ) -> None:
+        """Add up to a year of older total usage before the first stored hour.
+
+        What is stored decides whether this is needed, so it happens once. These
+        readings have no periods, so only the total gets them.
+        """
+        now = dt_util.utcnow()
+        if self._history_due is None or now < self._history_due:
+            return
+        await self._wait_for_writes()
+        statistic_id = self.statistic_id(usage.account_id, USAGE)
+        stored = await self._rows(statistic_id, dt_util.utc_from_timestamp(0), None)
+        if not stored:
+            return
+        first = dt_util.utc_from_timestamp(stored[0]["start"]).astimezone(ARIZONA)
+        start = usage.today - timedelta(days=STATS_HISTORY_DAYS)
+        if service_start:
+            start = max(start, service_start)
+        if first.date() <= start:
+            self._history_due = None
+            return
+
+        self._history_due = now + timedelta(seconds=STATS_HISTORY_RETRY_SECONDS)
+        if any(row["sum"] is None or row["state"] is None for row in stored):
+            raise APSApiError("stored hourly usage is incomplete")
+        if self._newest and (
+            stored[-1]["start"] != self._newest[0]
+            or abs(stored[-1]["sum"] - self._newest[1]) > 0.01
+        ):
+            raise APSApiError("recent hourly usage is not stored yet")
+        older = {
+            hour: kwh
+            for hour, kwh in range_usage(
+                await self.api.get_hourly_range(start, first.date())
+            ).items()
+            if start <= hour.date() and hour < first
+        }
+        if not older:
+            self._history_due = None
+            return
+
+        rows = []
+        total = 0.0
+        for hour, kwh in older.items():
+            total += kwh
+            rows.append(
+                StatisticData(start=hour, state=round(kwh, 3), sum=round(total, 3))
+            )
+        # Sums have to start near zero, because Home Assistant takes the first one as
+        # that hour's usage. So every stored sum moves up by the usage added before it.
+        # One import is one database transaction: all of this is stored, or nothing.
+        shift = total - (stored[0]["sum"] - stored[0]["state"])
+        rows.extend(
+            StatisticData(
+                start=dt_util.utc_from_timestamp(row["start"]),
+                state=row["state"],
+                sum=round(row["sum"] + shift, 3),
+            )
+            for row in stored
+        )
+        self._import(usage.account_id, USAGE, rows)
+        self._newest = None
+        _LOGGER.debug("APS: Added %d older hours of usage", len(older))
+
+    async def _wait_for_writes(self) -> None:
+        """Wait until earlier imports are stored, because new sums build on them.
+
+        The recorder's own async_block_till_done does not wait for an import that it
+        has already started.
+        """
+        done = self.hass.loop.create_future()
+        get_instance(self.hass).queue_task(SynchronizeTask(done))
+        await done
+
+    def _import(self, account_id: str, key: str, rows: list[StatisticData]) -> None:
+        """Send hours to the recorder, which adds new ones and replaces others."""
+        metadata = StatisticMetaData(
+            mean_type=StatisticMeanType.NONE,
+            has_sum=True,
+            # Unlike a device, a statistic cannot be renamed to tell accounts apart.
+            name=f"{STREAMS[key][0]} ({self._username})",
+            source=DOMAIN,
+            statistic_id=self.statistic_id(account_id, key),
+            unit_class=EnergyConverter.UNIT_CLASS,
+            unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        )
+        async_add_external_statistics(self.hass, metadata, rows)
+
     async def _write(self, account_id: str, days: dict[date, Hours]) -> None:
         """Write all 24 hours of each day so no stale row survives a revision."""
         first = datetime.combine(min(days), datetime.min.time(), ARIZONA)
-        for key, (name, _) in STREAMS.items():
+        for key in STREAMS:
             statistic_id = self.statistic_id(account_id, key)
             total, exists = await self._sum_before(statistic_id, first)
             if not exists and not any(key in hours for hours in days.values()):
@@ -214,17 +342,25 @@ class APSStatistics:
                             sum=round(total, 3),
                         )
                     )
-            metadata = StatisticMetaData(
-                mean_type=StatisticMeanType.NONE,
-                has_sum=True,
-                # Unlike a device, a statistic cannot be renamed to tell accounts apart.
-                name=f"{name} ({self._username})",
-                source=DOMAIN,
-                statistic_id=statistic_id,
-                unit_class=EnergyConverter.UNIT_CLASS,
-                unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-            )
-            async_add_external_statistics(self.hass, metadata, rows)
+            self._import(account_id, key, rows)
+            if key == USAGE:
+                self._newest = (rows[-1]["start"].timestamp(), rows[-1]["sum"])
+
+    async def _rows(
+        self, statistic_id: str, start: datetime, end: datetime | None
+    ) -> list:
+        """Return the stored hours in a period, oldest first."""
+        found = await get_instance(self.hass).async_add_executor_job(
+            statistics_during_period,
+            self.hass,
+            start,
+            end,
+            {statistic_id},
+            "hour",
+            None,
+            {"state", "sum"},
+        )
+        return found.get(statistic_id, [])
 
     async def _last(self, statistic_id: str) -> dict | None:
         found = await get_instance(self.hass).async_add_executor_job(
@@ -248,16 +384,6 @@ class APSStatistics:
         if last["start"] < start.timestamp():
             return last["sum"] or 0.0, True
         for begin in (start - timedelta(days=60), dt_util.utc_from_timestamp(0)):
-            found = await get_instance(self.hass).async_add_executor_job(
-                statistics_during_period,
-                self.hass,
-                begin,
-                start,
-                {statistic_id},
-                "hour",
-                None,
-                {"sum"},
-            )
-            if found.get(statistic_id):
-                return found[statistic_id][-1]["sum"] or 0.0, True
+            if rows := await self._rows(statistic_id, begin, start):
+                return rows[-1]["sum"] or 0.0, True
         return 0.0, True
