@@ -382,6 +382,37 @@ class APSUsageAPI:
         self._premise_address: str | None = None
         self._premises: list[dict[str, Any]] = []
         self._service: dict[str, Any] = {}
+        # How each request went, for diagnostics
+        self._requests: dict[str, dict[str, Any]] = {}
+
+    def _record(self, name: str, result: int | str) -> None:
+        """Remember an HTTP status or the type of an error, never a response."""
+        seen = self._requests.setdefault(name, {"count": 0, "last_not_200": None})
+        seen["count"] += 1
+        seen["last"] = {"result": result, "time": datetime.now(UTC).isoformat()}
+        if result != 200:
+            seen["last_not_200"] = seen["last"]
+
+    def summary(self) -> dict[str, Any]:
+        """Describe the connection without anything that identifies the account."""
+        agreements = [
+            service
+            for premise in self._premises
+            for service in premise.get("sASPDetails") or []
+        ]
+        return {
+            "requests": self._requests,
+            "token_valid": self._token_expiry is not None
+            and datetime.now(UTC) < self._token_expiry,
+            "has_refresh_token": bool(self._refresh_token),
+            "billing_from_website": self._web_session,
+            "premises": len(self._premises),
+            "service_agreements": len(agreements),
+            "active_service_agreements": sum(
+                bool(service.get("sAID")) and not service.get("sAEndDate")
+                for service in agreements
+            ),
+        }
 
     # ------------------------------------------------------------------
     # Authentication
@@ -410,6 +441,7 @@ class APSUsageAPI:
                 "User-Agent": _USER_AGENT,
             },
         ) as resp:
+            self._record("sign_in", resp.status)
             raw = await resp.text()
             try:
                 data = json.loads(raw)
@@ -451,6 +483,7 @@ class APSUsageAPI:
             },
             allow_redirects=True,
         ) as resp:
+            self._record("sign_in_session", resp.status)
             _LOGGER.debug(
                 "APS: Session established (HTTP %s) cookies=%s",
                 resp.status,
@@ -472,6 +505,7 @@ class APSUsageAPI:
                 "User-Agent": _USER_AGENT,
             },
         ) as resp:
+            self._record("GetAllUserDetails", resp.status)
             raw = await resp.text()
             _LOGGER.debug(
                 "APS: GetAllUserDetails HTTP %s len=%d", resp.status, len(raw)
@@ -602,6 +636,7 @@ class APSUsageAPI:
             headers={"Accept": "application/json"},
             allow_redirects=False,
         ) as resp:
+            self._record("token_refresh", resp.status)
             try:
                 data = json.loads(await resp.text())
             except ValueError:
@@ -886,11 +921,13 @@ class APSUsageAPI:
                 status = resp.status
                 raw = await resp.text()
         except (aiohttp.ClientError, TimeoutError) as err:
+            self._record(name, type(err).__name__)
             raise APSApiError(f"{name} failed ({type(err).__name__})") from None
         try:
             data = json.loads(raw)
         except ValueError:
             data = None
+        self._record(name, status)
         _LOGGER.debug(
             "APS: %s HTTP %s fields=%s",
             name,
@@ -901,12 +938,14 @@ class APSUsageAPI:
 
     async def _get(self, url: str, params: dict[str, str]) -> dict[str, Any]:
         """Query mobi.aps.com, signing in again once if APS refuses the token."""
+        name = url.rpartition("/")[2]
         url = f"{url}?{urllib.parse.urlencode(params)}"
         token = self._b2c_access_token
         headers = self._headers(token)
 
         try:
             async with self._session.get(url, headers=headers) as resp:
+                self._record(name, resp.status)
                 if resp.status == 401:
                     _LOGGER.warning("APS: Token refused, signing in again.")
                     async with self._auth_lock:
@@ -914,6 +953,7 @@ class APSUsageAPI:
                             await self.authenticate()
                     headers["Authorization"] = f"Bearer {self._b2c_access_token}"
                     async with self._session.get(url, headers=headers) as retry:
+                        self._record(name, retry.status)
                         if retry.status == 408:
                             raise APSTooMuchData("APS API timed out (HTTP 408)")
                         retry.raise_for_status()
@@ -925,6 +965,8 @@ class APSUsageAPI:
                 else:
                     data = await resp.json(content_type=None)
         except aiohttp.ClientError as err:
+            if not isinstance(err, aiohttp.ClientResponseError):
+                self._record(name, type(err).__name__)
             raise APSApiError("Failed to reach the APS API") from err
         if not isinstance(data, dict):
             raise APSApiError("Invalid APS API response")
@@ -1040,6 +1082,7 @@ class APSUsageAPI:
                 "User-Agent": _USER_AGENT,
             },
         ) as resp:
+            self._record("GetAllUserDetails", resp.status)
             resp.raise_for_status()
             raw = await resp.text()
 

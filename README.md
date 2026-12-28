@@ -450,6 +450,16 @@ Check **Settings → System → Logs** and filter for `aps_usage`. Common causes
 | `No active service agreement` | All SAs have end dates | Open a GitHub issue with your account type |
 | `Login request blocked` | Imperva WAF challenge | Retry in 15 minutes (auto-recovers) |
 
+### Download diagnostics
+Open **Settings → Devices & Services → APS Usage**, then **⋮** next to your account, and
+choose **Download diagnostics**. Attach the file when you report a problem. It also works
+while the integration is in "Setup Retry".
+
+It shows which requests to APS worked and when, how recent the data is, and which values
+are missing. It leaves out your username, password, sign-in tokens, account and meter
+numbers, address, usage and amounts. Home Assistant adds its version and a list of your
+custom integrations.
+
 ### Enable debug logging
 Add to `configuration.yaml` and restart:
 ```yaml
@@ -518,7 +528,8 @@ Home Assistant registry and one against a temporary recorder database.
 Pull requests are welcome! Please run `scripts/check` first. When reporting a bug, please include:
 1. Your Home Assistant version (`Settings → About`)
 2. The integration version
-3. Relevant log entries (with **all credentials and account numbers redacted**)
+3. The [diagnostics file](#download-diagnostics)
+4. Relevant log entries (with **all credentials and account numbers redacted**)
 
 ## Credits
 

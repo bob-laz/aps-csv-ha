@@ -20,6 +20,8 @@ All in `custom_components/aps_usage/`:
   day
 - `coordinator.py`: hourly update, stored as the entry's `runtime_data`
 - `config_flow.py`: setup form, and the prompt when APS rejects the saved password
+- `diagnostics.py`: the file users attach to a bug report. It only lists facts known to be
+  safe. Never add a response, a message from an exception or a user's data to it.
 - `entity.py`, `sensor.py`, `binary_sensor.py`: entities
 - `strings.json` and `translations/en.json`: must stay identical
 - `quality_scale.yaml`: self-assessment against Home Assistant's quality scale. Update a
