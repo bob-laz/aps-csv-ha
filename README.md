@@ -85,6 +85,15 @@ Only advance it on a valid, later date. When a bill arrives several days late,
 replay local demand readings since the new boundary before updating the peak.
 Blindly clearing a live tracker at statement arrival can discard an early peak.
 
+### Outages
+
+- **Power outage** (`binary_sensor.aps_usage_power_outage`) shows whether APS reports an
+  outage at your address, checked once per hour, so it can be up to an hour late.
+  What APS answers during an outage has not been seen yet. Any answer that is not clear
+  makes this sensor unknown.
+- **Last power outage** is when the last finished outage began, and **Last power outage
+  duration** how long it lasted. Both are unknown if APS has no past outage.
+
 ### Other entities
 
 | Group | Readings |
@@ -95,7 +104,7 @@ Blindly clearing a live tracker at statement arrival can discard an early peak.
 | Service | Service start and rate plan effective date |
 | Optional (disabled by default) | Year-ago bill usage and charges, overnight usage, estimated kWh by period, estimated energy charge, total and per-period energy charges |
 
-AutoPay, budget billing, online bill, payment status, and estimated or missing
+AutoPay, budget billing, online bill, payment status, power outage, and estimated or missing
 readings show worded states. Automations use `on` and `off` for them. APS does
 not document what its "ready to view" flag means, so **Online bill** can read
 "Not ready" after a bill has been issued.

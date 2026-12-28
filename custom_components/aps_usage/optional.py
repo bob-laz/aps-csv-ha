@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
+
+from homeassistant.util import dt as dt_util
 
 from .api import APSApiError, APSUsageAPI, APSUsageData
 from .billing import ARIZONA, flag, minute_of_day, number, parse_date
@@ -23,6 +26,13 @@ BILL_HISTORY = timedelta(days=730)
 YEAR = timedelta(days=365)
 # Meter reads move by some days, so "a year ago" is the bill closest to that date.
 YEAR_AGO_TOLERANCE = timedelta(days=15)
+
+# "No incidents found", "no active incident" and the like, but not "no response from
+# the incident service"
+_NO_INCIDENT = re.compile(
+    r"\bno(?:\s+(?!response|reply|answer|connection|access)\w+){0,3}\s+incidents?\b",
+    re.IGNORECASE,
+)
 
 
 class _Disagrees(APSApiError):
@@ -130,6 +140,70 @@ def compare_plans(comparison: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _no_incident(*texts: Any) -> bool:
+    return any(isinstance(text, str) and _NO_INCIDENT.search(text) for text in texts)
+
+
+def outage_active(status: int, data: Any, service_point: Any, now: datetime) -> bool:
+    """Return whether APS reports an outage. Raises unless the answer is clear.
+
+    The answer during an outage was never seen, only read about in APS's own code.
+    """
+    data = data if isinstance(data, dict) else {}
+    if status == 400 and _no_incident(data.get("error"), data.get("message")):
+        return False
+    if status == 200:
+        reply = data.get("activeIncidentCallReply")
+        incident = reply.get("mRID") if isinstance(reply, dict) else None
+        if _no_incident(reply, incident):
+            return False
+        # An incident number, not another message or our own service point again
+        incident_id = str(incident or "").strip()
+        if (
+            re.fullmatch(r"\S*\d\S*", incident_id)
+            and incident_id != str(service_point)
+            and not str(data.get("returnCode") or "").strip()
+        ):
+            start = dt_util.parse_datetime(str(reply.get("powerWentOfAt") or ""))
+            if start and start.replace(tzinfo=start.tzinfo or ARIZONA) > now:
+                raise APSApiError("the outage has not started")
+            return True
+    raise APSApiError(f"unexpected outage answer (HTTP {status})")
+
+
+def last_outage(status: int, data: Any) -> dict[str, Any]:
+    """Return the start and length in minutes of the last finished outage."""
+    data = data if isinstance(data, dict) else {}
+    reply = data.get("archivedIncidentCallReply")
+    incidents = reply.get("incident") if isinstance(reply, dict) else None
+    if status in (200, 400) and _no_incident(
+        data.get("error"), data.get("message"), reply, incidents
+    ):
+        return {}
+    if status != 200 or not isinstance(incidents, list):
+        raise APSApiError(f"unexpected outage history (HTTP {status})")
+    periods = []
+    for incident in incidents:
+        # Skipping an unreadable outage would show an older one as the last.
+        period = incident.get("period") if isinstance(incident, dict) else None
+        start, end = (
+            dt_util.parse_datetime(str(period.get(key) or ""))
+            if isinstance(period, dict)
+            else None
+            for key in ("start", "end")
+        )
+        if not start or not end or not start.tzinfo or not end.tzinfo or end < start:
+            raise APSApiError("unreadable outage period")
+        periods.append((start, end))
+    if not periods:
+        return {}
+    start, end = max(periods)
+    return {
+        "last_outage": start,
+        "last_outage_duration": round((end - start).total_seconds() / 60),
+    }
+
+
 @dataclass
 class _Cached:
     """Values that stay valid as long as the key is the same."""
@@ -153,7 +227,16 @@ class APSOptionalData:
         service = (usage.account_id, usage.sa_id, usage.sp_id)
         peak = financial.get("cycle_peak_date"), financial.get("cycle_peak_demand")
         issued = financial.get("bill_date")
+        # The only one that is worth reading every hour. When an outage starts or ends,
+        # the history is read again. It is also not kept from an earlier day, because
+        # another outage may have followed.
+        outage = await self._outage(usage)
         found = await asyncio.gather(
+            self._daily(
+                "last outage",
+                (*service, usage.today, outage is True),
+                self._last_outage,
+            ),
             self._daily(
                 "demand peak",
                 (*service, usage.cycle_start, *peak),
@@ -168,7 +251,9 @@ class APSOptionalData:
                 self._plans,
             ),
         )
-        return {key: value for values in found for key, value in values.items()}
+        result = {key: value for values in found for key, value in values.items()}
+        result["power_outage"] = outage
+        return result
 
     async def _daily(
         self,
@@ -215,6 +300,18 @@ class APSOptionalData:
 
     async def _plans(self) -> dict[str, Any]:
         return compare_plans(await self.api.get_rate_comparison())
+
+    async def _outage(self, usage: APSUsageData) -> bool | None:
+        try:
+            return outage_active(
+                *await self.api.get_outage(), usage.sp_id, datetime.now(UTC)
+            )
+        except Exception as err:  # noqa: BLE001
+            _log_failure("outage status", err)
+            return None
+
+    async def _last_outage(self) -> dict[str, Any]:
+        return last_outage(*await self.api.get_past_outages())
 
 
 def _log_failure(name: str, err: Exception) -> None:

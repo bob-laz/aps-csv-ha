@@ -26,6 +26,9 @@ FLAGS = (
         key="bill_past_due", translation_key="bill_past_due", name="Payment status"
     ),
     BinarySensorEntityDescription(
+        key="power_outage", translation_key="power_outage", name="Power outage"
+    ),
+    BinarySensorEntityDescription(
         key="hasEstimatedData",
         translation_key="estimated_data",
         name="Yesterday estimated readings",

@@ -92,6 +92,10 @@ BILL_HISTORY_URL = (
 # Cost of past bills. Also a read, although it is a POST.
 BILL_COSTS_URL = "https://mobi.aps.com/customerhistoryservices/v1/billandbudgetinfo"
 RATE_COMPARE_URL = "https://mobi.aps.com/ccb-billing/v1/getresidentialratecompare"
+OUTAGE_URL = "https://mobi.aps.com/customerworkmgmtadmsservices/v1/getactiveincidents"
+PAST_OUTAGES_URL = (
+    "https://mobi.aps.com/customerworkmgmtadmsservices/v1/getarchivedincidents"
+)
 # Long enough to include the last bill, even if one is late
 BILL_HISTORY_DAYS = 120
 
@@ -758,6 +762,25 @@ class APSUsageAPI:
             data,
             "getResidentialRateCompareResponse",
             "getResidentialRateCompareRes",
+        )
+
+    async def get_outage(self) -> tuple[int, Any]:
+        """Ask for a current outage. HTTP 400 is the normal answer without one."""
+        if not self._sp_id:
+            raise APSApiError("no service point")
+        return await self._read(OUTAGE_URL, params={"mRID": self._sp_id})
+
+    async def get_past_outages(self) -> tuple[int, Any]:
+        """Ask for the outages since service began."""
+        start = parse_date(self._service.get("sAStartDate"))
+        if not self._sp_id or not start:
+            raise APSApiError("no service point or start of service")
+        return await self._read(
+            PAST_OUTAGES_URL,
+            params={
+                "mRID": self._sp_id,
+                "sAStartDateTime": f"{start.isoformat()}T00:00:00-07:00",
+            },
         )
 
     def _bill_history_params(self, start: date, end: date) -> dict[str, str]:

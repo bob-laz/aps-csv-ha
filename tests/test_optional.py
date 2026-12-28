@@ -19,6 +19,8 @@ PEAK = "getbilledpeakdemandsbydates"
 USAGE = "getbilledusagehistory"
 COSTS = "billandbudgetinfo"
 PLANS = "getresidentialratecompare"
+OUTAGE = "getactiveincidents"
+OUTAGES = "getarchivedincidents"
 
 
 def peak(day="2027-02-16", time="05:00 PM", asked="2027-02-23"):
@@ -94,10 +96,25 @@ def plans(*rows, **extra):
     }
 
 
+def outages(*periods):
+    return {
+        "archivedIncidentCallReply": {
+            "incident": [
+                {"mRID": "SECRET", "period": {"start": start, "end": end}}
+                for start, end in periods
+            ]
+        }
+    }
+
+
+NO_OUTAGE = {"error": "There are no active incidents", "errorCode": "X-1"}
+LAST_OUTAGE = ("2026-09-01T16:10:00-07:00", "2026-09-01T17:15:00-07:00")
 ENDS = ("2026-01-08", "2026-02-06", "2026-03-10", "2027-01-08", "2027-02-08")
 # What APS answers when all is well, by the end of the address
 ANSWERS = {
     PEAK: (200, peak()),
+    OUTAGE: (400, NO_OUTAGE),
+    OUTAGES: (200, outages(LAST_OUTAGE)),
     USAGE: (200, bills(*ENDS)),
     PLANS: (200, plans(plan("Fixed", "1500"), plan("Demand", "1420.5", True))),
     COSTS: (200, costs(**{"2026-02-06": "80.50", "2027-02-08": "100.25"})),
@@ -376,6 +393,104 @@ class PlanTests(Case):
             await self.compare(plan("Fixed", 1), now, ineligibleReasons=["x"]),
             (None, None),
         )
+
+
+class OutageTests(Case):
+    async def active(self, status, body):
+        self.answers[OUTAGE] = (status, body)
+        values, _ = await self.update()
+        return values["power_outage"]
+
+    @staticmethod
+    def incident(number="12345", **fields):
+        return {"activeIncidentCallReply": {"mRID": number, **fields}}
+
+    async def test_no_outage_needs_a_clear_answer(self):
+        for status, body in (
+            (400, NO_OUTAGE),
+            (400, {"error": "x", "message": "No incident found."}),
+            (200, self.incident("No incidents found")),
+            (200, {"activeIncidentCallReply": "No Incidents Found"}),
+        ):
+            with self.subTest(body=body):
+                self.assertIs(await self.active(status, body), False)
+
+    async def test_outage(self):
+        for fields in (
+            {},
+            {"powerWentOfAt": "2027-02-24T10:30:00-07:00"},
+            {"powerWentOfAt": "SECRET"},
+            {"crewStatus": "Working", "causeCode": None},
+        ):
+            with self.subTest(fields=fields):
+                self.assertIs(await self.active(200, self.incident(**fields)), True)
+        self.assertIs(await self.active(200, self.incident(12345)), True)
+
+    async def test_anything_else_is_unknown(self):
+        planned = self.incident(powerWentOfAt="2027-03-01T08:00:00-07:00")
+        for status, body in (
+            (400, {"error": "Invalid request"}),
+            (400, {"error": "No response from incident service"}),
+            (400, "No incidents found"),
+            (401, NO_OUTAGE),
+            (429, ""),
+            (500, NO_OUTAGE),
+            (200, {}),
+            (200, []),
+            (200, "<html>no active incident</html>"),
+            (200, {"activeIncidentCallReply": None}),
+            (200, self.incident("")),
+            (200, self.incident(None)),
+            (200, self.incident("p")),  # the service point asked for
+            (200, self.incident("Service unavailable")),
+            (200, {**self.incident(), "returnCode": "9"}),
+            (200, planned),
+        ):
+            with self.subTest(status=status, body=body):
+                self.assertIsNone(await self.active(status, body))
+        self.answers[OUTAGE] = TimeoutError("SECRET")
+        values, _ = await self.update()
+        self.assertIsNone(values["power_outage"])
+
+    async def test_last_outage(self):
+        older = ("2025-01-01T00:00:00-07:00", "2025-01-01T09:00:00-07:00")
+        self.answers[OUTAGES] = (200, outages(older, LAST_OUTAGE))
+        values, _ = await self.update()
+        self.assertEqual(
+            values["last_outage"], datetime(2026, 9, 1, 16, 10, tzinfo=ARIZONA)
+        )
+        self.assertEqual(values["last_outage_duration"], 65)
+        url = next(url for name, url, _ in self.requests if name == OUTAGES)
+        self.assertIn("mRID=p&sAStartDateTime=2024-02-08T00%3A00%3A00-07%3A00", url)
+
+    async def test_no_or_unreadable_last_outage(self):
+        for answer in (
+            (400, NO_OUTAGE),
+            (200, outages()),
+            (200, outages(LAST_OUTAGE, ("2027-01-01T00:00:00-07:00", ""))),
+            (200, outages(LAST_OUTAGE[::-1])),
+            (200, {"archivedIncidentCallReply": {"incident": [None]}}),
+            (200, {"archivedIncidentCallReply": "No incidents"}),
+        ):
+            with self.subTest(answer=answer):
+                self.optional = APSOptionalData(self.api)
+                self.answers[OUTAGES] = answer
+                values, _ = await self.update()
+                self.assertIsNone(values.get("last_outage"))
+
+    async def test_history_is_read_after_an_outage_and_each_day(self):
+        _, requests = await self.update()
+        self.assertEqual((requests.count(OUTAGE), requests.count(OUTAGES)), (1, 1))
+        _, requests = await self.update(hours=1)
+        self.assertEqual((requests.count(OUTAGE), requests.count(OUTAGES)), (1, 0))
+        for answer in ((200, self.incident()), (400, NO_OUTAGE)):
+            self.answers[OUTAGE] = answer
+            _, requests = await self.update(hours=1)
+            self.assertIn(OUTAGES, requests)
+        # The value of an earlier day may no longer be the last outage.
+        self.answers[OUTAGES] = (500, "")
+        values, _ = await self.update(hours=24)
+        self.assertIsNone(values.get("last_outage"))
 
 
 if __name__ == "__main__":

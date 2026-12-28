@@ -65,6 +65,13 @@
           "off": "Not past due"
         }
       },
+      "power_outage": {
+        "name": "Power outage",
+        "state": {
+          "on": "Reported by APS",
+          "off": "None reported"
+        }
+      },
       "estimated_data": {
         "name": "Yesterday estimated readings",
         "state": {

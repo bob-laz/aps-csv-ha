@@ -12,7 +12,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import UnitOfEnergy, UnitOfPower, UnitOfTemperature
+from homeassistant.const import UnitOfEnergy, UnitOfPower, UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -322,6 +322,17 @@ DETAILS = (
         key="cycle_peak_time",
         name="Current cycle peak time",
         device_class=SensorDeviceClass.TIMESTAMP,
+    ),
+    APSDescription(
+        key="last_outage",
+        name="Last power outage",
+        device_class=SensorDeviceClass.TIMESTAMP,
+    ),
+    APSDescription(
+        key="last_outage_duration",
+        name="Last power outage duration",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
     ),
     APSDescription(
         key="billing_days",
