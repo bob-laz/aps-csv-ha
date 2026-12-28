@@ -209,3 +209,16 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         [entry] = self.entries()
         self.assertIs(entry.state, ConfigEntryState.SETUP_ERROR)
         self.assertEqual(len(self.prompts()), 1)
+
+    async def test_password_for_another_account_is_not_saved(self):
+        await self.submit()
+        [entry] = self.entries()
+        self.usage.side_effect = APSInvalidCredentials("rejected")
+        await self.hass.data[DOMAIN][entry.entry_id].async_refresh()
+        await self.hass.async_block_till_done()
+        [prompt] = self.prompts()
+        self.account = "account-2"
+        result = await self.answer(prompt, {"password": "new"})
+        self.assertEqual(result["reason"], "wrong_account")
+        self.assertEqual(entry.data, LOGIN)
+        self.assertEqual(entry.unique_id, "account-1")

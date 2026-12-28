@@ -173,7 +173,7 @@ Both versions use the same `aps_usage` domain, so only one can be installed.
 
 The integration will authenticate, auto-detect your active service agreement, and create all sensors. No account ID or meter number is needed — these are discovered automatically from your account.
 
-Each APS account can be added once.
+Each APS account can be added once. An account you added before version 0.4.0 is recognized only by its username.
 
 > **Multiple service addresses:** If you have more than one APS service address under a single account, the integration automatically selects the **currently active** service (the one with no end date). All sensors reflect that address. The `premise_address` attribute on each sensor shows which address is being used.
 
@@ -301,7 +301,7 @@ Check **Settings → System → Logs** and filter for `aps_usage`. Common causes
 
 | Error | Cause | Fix |
 |-------|-------|-----|
-| `APS authentication error` | APS is limiting sign-ins or changed its response | Wait 10 minutes; it retries by itself |
+| `APS authentication error` | APS is limiting sign-ins or changed its response | Nothing to do; it retries at the next hourly update |
 | `Connection error` | HA can't reach aps.com | Check HA network / DNS |
 | `No active service agreement` | All SAs have end dates | Open a GitHub issue with your account type |
 | `Login request blocked` | Imperva WAF challenge | Retry in 15 minutes (auto-recovers) |
