@@ -33,7 +33,9 @@ def rows[T](value: object, kind: type[T]) -> list[T]:
 
 def text(value: object) -> str | None:
     """Read a name or an ID, which may be sent as a number."""
-    return str(value) if isinstance(value, str | int | float) else None
+    if isinstance(value, bool) or not isinstance(value, str | int | float):
+        return None
+    return str(value)
 
 
 def parse_date(value: object) -> date | None:

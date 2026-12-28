@@ -17,10 +17,7 @@ if TYPE_CHECKING:
 
 
 class Reading(TypedDict, total=False):
-    """Usage of a day or of a shorter interval. Blank if the plan has no such period.
-
-    Other fields, such as `<field>Estimated`, are read by a name that varies.
-    """
+    """Usage of a day or of a shorter interval. Blank if the plan has no such period."""
 
     date: object
     readTime: object
@@ -32,6 +29,20 @@ class Reading(TypedDict, total=False):
     onPeakDemand: object
     onPeakDemandChargeAmt: object
     effRateSchedule: object
+    avgTemp: object
+    energyChargeAmt: object
+    onPeakEnergyChargeAmt: object
+    offPeakEnergyChargeAmt: object
+    superOffPeakEnergyChargeAmt: object
+    energyChargeAmtEstimated: object
+    overnightKWHUsageReading: object
+    totalUsageEstimated: object
+    onPeakUsageEstimated: object
+    offPeakUsageEstimated: object
+    superOffPeakUsageEstimated: object
+    overnightKWHUsageReadingEstimated: object
+    hasEstimatedData: object
+    hasMissingData: object
 
 
 class BillCycleDate(TypedDict, total=False):
