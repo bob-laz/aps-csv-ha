@@ -3,21 +3,44 @@
 import base64
 import json
 import unittest
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
 
-from custom_components.aps_usage.api import APSApiError, APSUsageAPI, _token_endpoint
+from custom_components.aps_usage.api import APSApiError, APSUsageAPI
 
-ISSUER = "https://login.b2clogin.com/tenant-id/v2.0/"
-CLAIMS = {"iss": ISSUER, "tfp": "B2C_1_x", "azp": "client", "aud": "api", "scp": "read"}
+CLAIMS = {"azp": "client", "aud": "api", "scp": "read"}
 LATER = 4102444800
 ACCOUNT = {
     "getAccountDetailsResponse": {
         "getAccountDetailsRes": {
             "getAccountFinancialDetails": {"currentBalance": "12.5"},
-            "getSASPListByAccountID": {"premiseDetailsList": [{}]},
+            "getSASPListByAccountID": {
+                "premiseDetailsList": [
+                    {
+                        "sASPDetails": [
+                            {"sAID": "old", "sPID": "p", "sAEndDate": "2020-01-01"},
+                            {"sAID": "a", "sPID": "p", "sAEndDate": ""},
+                        ]
+                    }
+                ]
+            },
+            "getAutoPayDetails": {"autoPay": "Y"},
+            "checkAccountOnBudget": {"isEnrolledInBudget": "N"},
+        }
+    }
+}
+HISTORY = {
+    "getBilledUsageHistoryResponse": {
+        "getBilledUsageHistoryRes": {
+            "bills": [
+                {"billCycleEndDate": "2026-01-10"},
+                {"billCycleEndDate": "2026-02-10"},
+            ],
+            "ratePlanList": {
+                "ratePlans": [{"startDate": "2025-05-01"}, {"startDate": "2021-01-01"}]
+            },
         }
     }
 }
@@ -57,7 +80,8 @@ def reply(payload, status=200):
     response.text = AsyncMock(
         return_value=payload if isinstance(payload, str) else json.dumps(payload)
     )
-    response.json = AsyncMock(return_value=payload)
+    # A copy, because the integration adds to it
+    response.json = AsyncMock(return_value=json.loads(json.dumps(payload)))
     context = MagicMock()
     context.__aenter__ = AsyncMock(return_value=response)
     context.__aexit__ = AsyncMock(return_value=None)
@@ -68,40 +92,12 @@ def expired_api(**claims):
     api = APSUsageAPI(MagicMock(), "SECRET", "SECRET")
     api._b2c_access_token = token(1000, **claims)
     api._token_expiry = datetime(2026, 1, 1, tzinfo=UTC)
-    api._signed_in = datetime.now(UTC) - timedelta(hours=1)
     api._refresh_token = "SECRET-old"
     api._account_id = "SECRET"
+    api._sa_id, api._sp_id = "a", "p"
     api._web_session = True
     api.authenticate = AsyncMock()
     return api
-
-
-class EndpointTests(unittest.TestCase):
-    def test_token_endpoint(self):
-        expected = "https://login.b2clogin.com/tenant-id/B2C_1_x/oauth2/v2.0/token"
-        self.assertEqual(_token_endpoint(CLAIMS), expected)
-        self.assertEqual(
-            _token_endpoint(
-                {
-                    "iss": "https://login.b2clogin.com/tfp/tenant-id/b2c_1_x/v2.0/",
-                    "acr": "B2C_1_x",
-                }
-            ),
-            "https://login.b2clogin.com/tfp/tenant-id/b2c_1_x/oauth2/v2.0/token",
-        )
-
-    def test_refresh_token_never_leaves_the_login_service(self):
-        for issuer in (
-            "http://login.b2clogin.com/tenant-id/v2.0/",
-            "https://example.com/tenant-id/v2.0/",
-            "https://b2clogin.com.example.com/tenant-id/v2.0/",
-            "https://login.b2clogin.com@example.com/tenant-id/v2.0/",
-            "",
-            None,
-        ):
-            with self.subTest(issuer=issuer):
-                self.assertIsNone(_token_endpoint({**CLAIMS, "iss": issuer}))
-        self.assertIsNone(_token_endpoint({"iss": ISSUER}))
 
 
 class RefreshTests(unittest.IsolatedAsyncioTestCase):
@@ -127,21 +123,14 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(api._b2c_access_token, new)
         self.assertEqual(api._refresh_token, "SECRET-new")
         self.assertFalse(api._web_session)
-        self.assertIn("host=login.b2clogin.com", "\n".join(logs.output))
+        call = api._session.post.call_args
+        self.assertEqual(
+            call.args[0],
+            "https://apsprodb2c.b2clogin.com/5717c6c9-1093-4a33-bc66-7cd6fa475017/"
+            "b2c_1a_apsloginropc/oauth2/v2.0/token",
+        )
+        self.assertFalse(call.kwargs["allow_redirects"])
         self.assertNotIn("SECRET", "\n".join(logs.output))
-
-    async def test_named_scope_is_the_second_try(self):
-        api = expired_api()
-        api._session.post.side_effect = [
-            reply({"id_token": "x"}),
-            reply({"access_token": token(LATER)}),
-        ]
-        await api._ensure_authenticated()
-        api.authenticate.assert_not_awaited()
-        first, second = (c.kwargs["data"] for c in api._session.post.call_args_list)
-        self.assertNotIn("scope", first)
-        self.assertEqual(second["scope"], "api/read offline_access")
-        self.assertEqual(api._refresh_token, "SECRET-old")
 
     async def test_every_failure_signs_in(self):
         refused = {"error": "x", "error_description": "AADB2C90080: SECRET"}
@@ -151,6 +140,7 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
             reply([]),
             reply({"access_token": token(1000)}),
             reply({"access_token": "SECRET"}),
+            reply({"id_token": "SECRET"}),
         ):
             api = expired_api()
             api._session.post.return_value = answer
@@ -162,9 +152,9 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
     async def test_no_request_without_what_it_needs(self):
         missing = expired_api()
         missing._refresh_token = None
-        old = expired_api()
-        old._signed_in -= timedelta(hours=24)
-        for api in (missing, old, expired_api(iss="https://example.com/t/v2.0/")):
+        unreadable = expired_api()
+        unreadable._b2c_access_token = "SECRET"
+        for api in (missing, unreadable):
             await api._ensure_authenticated()
             api._session.post.assert_not_called()
             api.authenticate.assert_awaited_once()
@@ -172,12 +162,19 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
     async def test_billing_after_a_refresh(self):
         api = expired_api()
         api._session.post.return_value = reply({"access_token": token(LATER)})
-        api._session.get.return_value = reply(ACCOUNT)
-        api._profile = {"AccountID": "SECRET", "autoPay": "Y"}
+        api._session.get.side_effect = [reply(ACCOUNT), reply(HISTORY)]
+        # What the last sign-in reported, which may have changed since
+        api._profile = {"autoPay": "N", "isEnrolledInBudget": "Y"}
         data = await api.get_financial_data()
         self.assertEqual(data["outstanding_balance"], "12.5")
         self.assertTrue(data["auto_pay"])
-        self.assertIn("GetAccountDetails?", api._session.get.call_args.args[0])
+        self.assertFalse(data["budget_billing"])
+        self.assertEqual(data["bill_segment_end_date"], date(2026, 2, 10))
+        self.assertEqual(data["rate_plan_start"], date(2025, 5, 1))
+        first, second = (c.args[0] for c in api._session.get.call_args_list)
+        self.assertIn("GetAccountDetails?", first)
+        self.assertIn("getbilledusagehistory?", second)
+        self.assertIn("sa-id=a", second)
         api.authenticate.assert_not_awaited()
 
     async def test_billing_falls_back_to_signing_in(self):
@@ -195,7 +192,7 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
                 data = await api.get_financial_data()
                 api.authenticate.assert_awaited_once()
                 self.assertEqual(data["outstanding_balance"], "12.5")
-                self.assertFalse(data["auto_pay"])
+                self.assertTrue(data["auto_pay"])
 
     async def test_refused_token_signs_in_only_once(self):
         api = expired_api()
@@ -231,15 +228,41 @@ class RefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["account_id"], "other")
         api.authenticate.assert_not_awaited()
 
-    async def test_valid_token_does_not_postpone_the_daily_sign_in(self):
+    async def test_missing_history_signs_in(self):
         api = expired_api()
-        api._token_expiry = datetime.now(UTC) + timedelta(minutes=30)
-        await api._ensure_authenticated()
-        api.authenticate.assert_not_awaited()
-        api._signed_in = datetime.now(UTC) - timedelta(hours=24, minutes=1)
-        await api._ensure_authenticated()
+        api._session.post.return_value = reply({"access_token": token(LATER)})
+        api._session.get.side_effect = [reply(ACCOUNT), reply({}), web_session()]
+        await api.get_financial_data()
         api.authenticate.assert_awaited_once()
-        api._session.post.assert_not_called()
+
+    async def test_no_bill_yet_is_not_an_error(self):
+        api = expired_api()
+        api._session.post.return_value = reply({"access_token": token(LATER)})
+        empty = {"getBilledUsageHistoryResponse": {"getBilledUsageHistoryRes": {}}}
+        api._session.get.side_effect = [reply(ACCOUNT), reply(empty)]
+        data = await api.get_financial_data()
+        self.assertIsNone(data["bill_segment_end_date"])
+        api.authenticate.assert_not_awaited()
+
+    async def test_no_service_agreement_signs_in(self):
+        api = expired_api()
+        api._session.post.return_value = reply({"access_token": token(LATER)})
+        none = json.loads(json.dumps(ACCOUNT))
+        none["getAccountDetailsResponse"]["getAccountDetailsRes"][
+            "getSASPListByAccountID"
+        ] = {"premiseDetailsList": []}
+        api._session.get.side_effect = [reply(none), web_session()]
+        await api.get_financial_data()
+        api.authenticate.assert_awaited_once()
+
+    async def test_a_new_service_agreement_is_noticed(self):
+        api = expired_api()
+        api._sa_id = "old"
+        api._session.post.return_value = reply({"access_token": token(LATER)})
+        api._session.get.side_effect = [reply(ACCOUNT), reply(HISTORY)]
+        data = await api.get_financial_data()
+        self.assertEqual(api._sa_id, "a")
+        self.assertEqual(data["rate_plan_start"], date(2025, 5, 1))
 
     async def test_malformed_web_billing_is_a_clear_error(self):
         api = expired_api()

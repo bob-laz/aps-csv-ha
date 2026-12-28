@@ -342,7 +342,7 @@ This integration was reverse-engineered from the APS website (`aps.com`) and the
 2. **Login:** `POST https://www.aps.com/api/sitecore/SitecoreReactApi/UserAuthentication` — returns `{isLoginSuccess: true, redirectUrl: "..."}`.
 3. **Session establishment:** `GET {redirectUrl}` — establishes ASP.NET session cookies.
 4. **Token retrieval:** `GET https://www.aps.com/api/sitecore/sitecorereactapi/GetAllUserDetails` — returns the Azure AD B2C access token (`B2C_AccessToken`), account details, and `getSASPListByAccountID` containing all service agreements with meter numbers.
-5. **Renewal:** the token lasts one hour. The integration then exchanges the refresh token APS supplied for a new one at the Azure AD B2C login service, and reads billing from `mobi.aps.com` with it. If that fails, or 24 hours after the last sign-in, it signs in again. Tokens are kept in memory only.
+5. **Renewal:** the token lasts one hour. The integration then exchanges the refresh token APS supplied for a new one at APS's login service, `apsprodb2c.b2clogin.com`, and reads billing from `mobi.aps.com` with it. It signs in again only if that fails. Tokens are kept in memory only.
 
 ### Usage Data
 - Endpoint discovered in `Accounts/Dashboard.js` (loaded by the APS account dashboard page):

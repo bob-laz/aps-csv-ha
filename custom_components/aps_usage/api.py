@@ -48,11 +48,12 @@ LOGIN_URL = f"{SITECORE_BASE}/api/sitecore/SitecoreReactApi/UserAuthentication"
 USER_DETAILS_URL = f"{SITECORE_BASE}/api/sitecore/sitecorereactapi/GetAllUserDetails"
 # Stop using a token this long before it expires.
 TOKEN_MARGIN = timedelta(minutes=5)
-# Sign in again after this long, because AutoPay and budget billing enrollment are
-# only read at sign-in.
-MAX_SIGN_IN_AGE = timedelta(hours=24)
-# The refresh token is only ever sent to these hosts, over HTTPS.
-LOGIN_HOSTS = (".b2clogin.com", ".microsoftonline.com", ".aps.com")
+# Renews the token. APS's tokens do not name their sign-in policy, so the address is
+# fixed. The refresh token is only ever sent here.
+TOKEN_URL = (
+    "https://apsprodb2c.b2clogin.com/5717c6c9-1093-4a33-bc66-7cd6fa475017/"
+    "b2c_1a_apsloginropc/oauth2/v2.0/token"
+)
 
 # APS leaves estimated hours out of these and sends them as "<field>Estimated".
 # Its website adds the two together.
@@ -79,6 +80,11 @@ HOURLY_USAGE_URL = "https://mobi.aps.com/ccb-billing/v1/gethourlyusagecharges"
 ACCOUNT_DETAILS_URL = (
     "https://mobi.aps.com/customeraccountservices/v1/GetAccountDetails"
 )
+BILL_HISTORY_URL = (
+    "https://mobi.aps.com/customerhistoryservices/v1/getbilledusagehistory"
+)
+# Long enough to include the last bill, even if one is late
+BILL_HISTORY_DAYS = 120
 
 # CSS_USER constant from Accounts/Dashboard.js bundle
 CSS_USER = "APSCOM"
@@ -110,21 +116,10 @@ def _token_expiry(token: str) -> datetime | None:
         return None
 
 
-def _token_endpoint(claims: dict[str, Any]) -> str | None:
-    """Return the Azure AD B2C token URL of the policy that issued a token."""
-    issuer = urllib.parse.urlsplit(str(claims.get("iss") or ""))
-    policy = claims.get("tfp") or claims.get("acr")
-    path = issuer.path.strip("/").removesuffix("v2.0").strip("/")
-    if (
-        issuer.scheme != "https"
-        or not (issuer.hostname or "").endswith(LOGIN_HOSTS)
-        or not path
-        or not policy
-    ):
-        return None
-    if not path.lower().endswith(f"/{policy}".lower()):
-        path = f"{path}/{policy}"
-    return f"https://{issuer.hostname}/{path}/oauth2/v2.0/token"
+def _latest(rows: list[dict[str, Any]], field: str) -> str | None:
+    """Return the latest date in a field, as an ISO date."""
+    dates = [day for row in rows if (day := parse_date(row.get(field)))]
+    return max(dates).isoformat() if dates else None
 
 
 def _account(data: Any) -> dict[str, Any]:
@@ -316,7 +311,6 @@ class APSUsageAPI:
         self._b2c_access_token: str | None = None
         self._token_expiry: datetime | None = None
         self._refresh_token: str | None = None
-        self._signed_in: datetime | None = None
         # Whether the aps.com session behind GetAllUserDetails is still usable
         self._web_session = False
         self._profile: dict[str, Any] = {}
@@ -404,7 +398,6 @@ class APSUsageAPI:
 
         # Step 3: Get all user details (token + SASP data)
         await self._fetch_user_details()
-        self._signed_in = datetime.now(UTC)
         self._web_session = True
 
     async def _fetch_user_details(self) -> None:
@@ -465,17 +458,17 @@ class APSUsageAPI:
         self._account_id = profile.get("AccountID")
         self._email = profile.get("emailAddress", "")
 
-        # Extract active SASP from getSASPListByAccountID
-        # Active = sAEndDate is empty (open-ended service agreement)
         acct_res = (
             details.get("AccountDetails", {})
             .get("getAccountDetailsResponse", {})
             .get("getAccountDetailsRes", {})
         )
-        premise_list = acct_res.get("getSASPListByAccountID", {}).get(
-            "premiseDetailsList", []
+        self._select_service(
+            acct_res.get("getSASPListByAccountID", {}).get("premiseDetailsList", [])
         )
 
+    def _select_service(self, premise_list: list[dict[str, Any]]) -> None:
+        """Choose the active service agreement, which has no end date."""
         self._sa_id = None
         self._sp_id = None
         self._premise_id = None
@@ -512,17 +505,13 @@ class APSUsageAPI:
 
     async def _ensure_authenticated(self) -> None:
         """Ensure the token is valid. Sign in only if it cannot be refreshed."""
-        now = datetime.now(UTC)
-        # Only a sign-in updates enrollment, so its age counts even for a valid token.
-        recent = self._signed_in is None or now - self._signed_in < MAX_SIGN_IN_AGE
         if (
-            recent
-            and self._b2c_access_token
+            self._b2c_access_token
             and self._token_expiry
-            and now < self._token_expiry
+            and datetime.now(UTC) < self._token_expiry
         ):
             return
-        if self._signed_in and recent:
+        if self._refresh_token:
             try:
                 await self._refresh()
                 _LOGGER.debug("APS: Token refreshed without signing in")
@@ -534,53 +523,34 @@ class APSUsageAPI:
     async def _refresh(self) -> None:
         """Exchange the refresh token for a new access token."""
         claims = _token_claims(self._b2c_access_token or "")
-        url = _token_endpoint(claims)
-        # Not private. Shows which login service APS uses, so LOGIN_HOSTS can be exact.
-        host = urllib.parse.urlsplit(str(claims.get("iss") or "")).hostname
         client_id = claims.get("azp") or claims.get("aud")
-        if not self._refresh_token or not url or not client_id:
-            raise APSAuthError(
-                f"missing refresh details: token={bool(self._refresh_token)} "
-                f"endpoint={bool(url)} client={bool(client_id)} host={host}"
+        if not self._refresh_token or not client_id:
+            raise APSAuthError("missing refresh details")
+        async with self._session.post(
+            TOKEN_URL,
+            data={
+                "grant_type": "refresh_token",
+                "client_id": client_id,
+                "refresh_token": self._refresh_token,
+            },
+            headers={"Accept": "application/json"},
+            allow_redirects=False,
+        ) as resp:
+            try:
+                data = json.loads(await resp.text())
+            except ValueError:
+                data = {}
+            if not isinstance(data, dict):
+                data = {}
+            # Names and Microsoft's error code only, never values.
+            code = re.search(r"AADB2C\d+", str(data.get("error_description")))
+            _LOGGER.debug(
+                "APS: Token refresh HTTP %s fields=%s error=%s",
+                resp.status,
+                sorted(data),
+                code[0] if code else None,
             )
-        form = {
-            "grant_type": "refresh_token",
-            "client_id": client_id,
-            "refresh_token": self._refresh_token,
-        }
-        # The scope is optional, but some policies only return an access token for
-        # one that is named.
-        scopes: list[str | None] = [None]
-        if claims.get("aud") and claims.get("scp"):
-            named = [f"{claims['aud']}/{name}" for name in claims["scp"].split()]
-            scopes.append(" ".join([*named, "offline_access"]))
-        token = None
-        for scope in scopes:
-            async with self._session.post(
-                url,
-                data={**form, "scope": scope} if scope else form,
-                headers={"Accept": "application/json"},
-                allow_redirects=False,
-            ) as resp:
-                try:
-                    data = json.loads(await resp.text())
-                except ValueError:
-                    data = {}
-                if not isinstance(data, dict):
-                    data = {}
-                # Names and Microsoft's error code only, never values.
-                code = re.search(r"AADB2C\d+", str(data.get("error_description")))
-                _LOGGER.debug(
-                    "APS: Token refresh HTTP %s host=%s scope=%s fields=%s error=%s",
-                    resp.status,
-                    host,
-                    bool(scope),
-                    sorted(data),
-                    code[0] if code else None,
-                )
-                token = data.get("access_token") if resp.status == 200 else None
-            if token:
-                break
+            token = data.get("access_token") if resp.status == 200 else None
         if not token:
             raise APSAuthError("the login service returned no access token")
         expiry = _token_expiry(token)
@@ -716,8 +686,16 @@ class APSUsageAPI:
             "due_date": fin.get("dueDt", profile.get("DueDate")),
             "last_payment_amount": fin.get("lastPayAmt"),
             "last_payment_date": fin.get("lastPayDt"),
-            "auto_pay": flag(profile.get("autoPay")),
-            "budget_billing": flag(profile.get("isEnrolledInBudget")),
+            "auto_pay": flag(
+                (account.get("getAutoPayDetails") or {}).get(
+                    "autoPay", profile.get("autoPay")
+                )
+            ),
+            "budget_billing": flag(
+                (account.get("checkAccountOnBudget") or {}).get(
+                    "isEnrolledInBudget", profile.get("isEnrolledInBudget")
+                )
+            ),
             "new_charges": number(fin.get("newCharges")),
             "premise_address": self._premise_address or "",
             "rate_plan": None,  # filled by coordinator after usage fetch
@@ -743,7 +721,43 @@ class APSUsageAPI:
                 raise APSApiError(f"{part} missing")
         if not isinstance(account["getAccountFinancialDetails"], dict):
             raise APSApiError("getAccountFinancialDetails is not an object")
+        await self._add_service_dates(account["getSASPListByAccountID"])
         return account
+
+    async def _add_service_dates(self, service_list: dict[str, Any]) -> None:
+        """Add the two dates that only the website's service list includes."""
+        premises = service_list.get("premiseDetailsList") or []
+        # A sign-in is no longer needed to notice a new service agreement.
+        self._select_service(premises)
+        if not self._sa_id:
+            raise APSApiError("no service agreement")
+        today = datetime.now(ARIZONA).date()
+        data = await self._get(
+            BILL_HISTORY_URL,
+            {
+                "css-user": CSS_USER,
+                "user-name": self._username,
+                "account-id": self._account_id or "",
+                "start-date": (today - timedelta(days=BILL_HISTORY_DAYS)).isoformat(),
+                "end-date": today.isoformat(),
+                "sa-id": self._sa_id,
+            },
+        )
+        history = (data.get("getBilledUsageHistoryResponse") or {}).get(
+            "getBilledUsageHistoryRes"
+        )
+        if not isinstance(history, dict):
+            raise APSApiError("getBilledUsageHistoryRes missing")
+        bills = history.get("bills") or []
+        plans = (history.get("ratePlanList") or {}).get("ratePlans") or []
+        dates = {
+            "billSegmentEndDate": _latest(bills, "billCycleEndDate"),
+            "sARatePlanEffDate": _latest(plans, "startDate"),
+        }
+        for premise in premises:
+            for service in premise.get("sASPDetails") or []:
+                if service.get("sAID") == self._sa_id:
+                    service.update({k: v for k, v in dates.items() if v})
 
     async def _account_from_session(self) -> dict[str, Any]:
         """Read profile and account details with the aps.com session."""
