@@ -12,15 +12,47 @@ import urllib.parse
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
 
 import aiohttp
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 
-from .billing import ARIZONA, billing_details, flag, number, parse_date
+from .billing import (
+    ARIZONA,
+    billing_details,
+    flag,
+    number,
+    parse_date,
+    rows,
+    section,
+    text,
+)
 from .const import MAX_DAYS_PER_REQUEST
+from .models import (
+    Account,
+    AccountDetails,
+    AutoPay,
+    Balance,
+    BasicAccount,
+    BillCost,
+    BillCycleDate,
+    BillUsage,
+    Budget,
+    Charges,
+    CyclePeak,
+    HourTotal,
+    PeakDemand,
+    Premise,
+    Profile,
+    RateComparison,
+    Reading,
+    RequestLog,
+    RequestResult,
+    Service,
+    ServiceList,
+    UsageResponse,
+)
 from .offpeak import is_off_peak_day
 
 _LOGGER = logging.getLogger(__name__)
@@ -116,7 +148,7 @@ def _encrypt_password(password: str) -> str:
     return base64.b64encode(encrypted).decode("utf-8")
 
 
-def _token_claims(token: str) -> dict[str, Any]:
+def _token_claims(token: str) -> dict[str, object]:
     """Read a JWT's claims without verifying it."""
     try:
         body = token.split(".")[1]
@@ -128,31 +160,32 @@ def _token_claims(token: str) -> dict[str, Any]:
 
 def _token_expiry(token: str) -> datetime | None:
     """Return when a JWT expires."""
+    expiry = number(_token_claims(token).get("exp"))
     try:
-        return datetime.fromtimestamp(_token_claims(token)["exp"], UTC)
-    except KeyError, TypeError, ValueError, OverflowError, OSError:
+        return None if expiry is None else datetime.fromtimestamp(expiry, UTC)
+    except ValueError, OverflowError, OSError:
         return None
 
 
-def _section(data: dict[str, Any], key: str) -> dict[str, Any]:
-    """Return part of a response, or an empty one if it is not an object."""
-    value = data.get(key)
-    return value if isinstance(value, dict) else {}
-
-
-def _account(data: Any) -> dict[str, Any]:
-    """Unwrap the website's account details."""
-    for key in ("getAccountDetailsResponse", "getAccountDetailsRes"):
+def _inner(data: object, *keys: str) -> object:
+    """Return what is inside the nested objects that APS wraps its responses in."""
+    for key in keys:
         data = data.get(key) if isinstance(data, dict) else None
-    return data if isinstance(data, dict) else {}
+    return data
 
 
-def _unwrap(status: int, data: Any, *keys: str) -> dict[str, Any]:
+def _account(data: object) -> Account:
+    """Unwrap the website's account details."""
+    return section(
+        _inner(data, "getAccountDetailsResponse", "getAccountDetailsRes"), Account
+    )
+
+
+def _unwrap(status: int, data: object, *keys: str) -> dict[str, object]:
     """Return the inner part of an optional response, or raise if it is an error."""
     if status != 200:
         raise APSApiError(f"APS API returned HTTP {status}")
-    for key in keys:
-        data = data.get(key) if isinstance(data, dict) else None
+    data = _inner(data, *keys)
     if not isinstance(data, dict):
         raise APSApiError(f"{keys[-1] if keys else 'response'} missing")
     # APS can report an error with HTTP 200.
@@ -161,12 +194,12 @@ def _unwrap(status: int, data: Any, *keys: str) -> dict[str, Any]:
     return data
 
 
-def _rows(data: dict[str, Any], key: str) -> list[Any]:
+def _required_rows[T](data: dict[str, object], key: str, kind: type[T]) -> list[T]:
     """Return a list from an optional response, or raise if it is missing."""
-    rows = data.get(key)
-    if not isinstance(rows, list):
+    value = data.get(key)
+    if not isinstance(value, list):
         raise APSApiError(f"{key} missing")
-    return rows
+    return rows(value, kind)
 
 
 def _cookie_lifetimes(*responses: aiohttp.ClientResponse) -> dict[str, str]:
@@ -178,7 +211,7 @@ def _cookie_lifetimes(*responses: aiohttp.ClientResponse) -> dict[str, str]:
     }
 
 
-def account_key(account_id: Any) -> str:
+def account_key(account_id: object) -> str:
     """Stable per account, for IDs that must not contain the account number."""
     return hashlib.sha256(str(account_id).encode()).hexdigest()[:8]
 
@@ -204,8 +237,8 @@ class APSUsageData:
 
     def __init__(
         self,
-        series: list[dict[str, Any]],
-        bill_cycle_dates: list[dict[str, Any]],
+        series: list[Reading],
+        bill_cycle_dates: list[BillCycleDate],
         account_id: str,
         sa_id: str | None,
         sp_id: str | None,
@@ -233,12 +266,12 @@ class APSUsageData:
         self.premise_address = premise_address
 
     @property
-    def yesterday(self) -> dict[str, Any]:
+    def yesterday(self) -> Reading:
         """Never borrow a different day's reading if APS omits a period."""
         return self.days.get(self.today - timedelta(days=1), {})
 
     @staticmethod
-    def reading(row: dict[str, Any], field: str) -> float | None:
+    def reading(row: Reading, field: str) -> float | None:
         """Return a daily value. Usage includes the hours APS estimated."""
         value = number(row.get(field))
         if field in USAGE_FIELDS:
@@ -265,7 +298,7 @@ class APSUsageData:
         return value
 
     @staticmethod
-    def total(row: dict[str, Any]) -> float | None:
+    def total(row: Reading) -> float | None:
         value = APSUsageData.reading(row, "totalUsage")
         return value if value is not None else number(row.get("totalDailyUsage"))
 
@@ -322,7 +355,7 @@ class APSUsageData:
     def off_peak_kwh_yesterday(self) -> float | None:
         return self.yesterday_value("offPeakUsage")
 
-    def cycle_peak(self) -> dict[str, Any]:
+    def cycle_peak(self) -> CyclePeak:
         """Return the largest reported daily on-peak demand and its own charge."""
         if not self.cycle_start or not self.days or self.cycle_start < min(self.days):
             return {}
@@ -355,13 +388,6 @@ class APSUsageData:
         return self._sum(start, end)
 
 
-def _dicts(rows: Any) -> list[dict[str, Any]]:
-    """Return the readable rows, so that diagnostics survive an odd response."""
-    if not isinstance(rows, list):
-        return []
-    return [row for row in rows if isinstance(row, dict)]
-
-
 class APSUsageAPI:
     """APS Usage API — uses web B2C token with mobi.aps.com billing endpoints."""
 
@@ -381,7 +407,7 @@ class APSUsageAPI:
         self._auth_lock = asyncio.Lock()
         # Whether the aps.com session behind GetAllUserDetails is still usable
         self._web_session = False
-        self._profile: dict[str, Any] = {}
+        self._profile: Profile = {}
         self._account_id: str | None = None
         self._email: str | None = None
         # Active service agreement details (from getSASPListByAccountID)
@@ -389,18 +415,22 @@ class APSUsageAPI:
         self._sp_id: str | None = None
         self._premise_id: str | None = None
         self._premise_address: str | None = None
-        self._premises: list[dict[str, Any]] = []
-        self._service: dict[str, Any] = {}
+        self._premises: list[Premise] = []
+        self._service: Service = {}
         # How each request went, for diagnostics
-        self._requests: dict[str, dict[str, Any]] = {}
+        self._requests: dict[str, RequestLog] = {}
 
     def _record(self, name: str, result: int | str) -> None:
         """Remember an HTTP status or the type of an error, never a response."""
+        last: RequestResult = {
+            "result": result,
+            "time": datetime.now(UTC).isoformat(),
+        }
         seen = self._requests.setdefault(name, {"count": 0, "last_not_200": None})
         seen["count"] += 1
-        seen["last"] = {"result": result, "time": datetime.now(UTC).isoformat()}
+        seen["last"] = last
         if result != 200:
-            seen["last_not_200"] = seen["last"]
+            seen["last_not_200"] = last
 
     @asynccontextmanager
     async def _recorded(
@@ -419,13 +449,13 @@ class APSUsageAPI:
         finally:
             self._record(name, result)
 
-    def summary(self) -> dict[str, Any]:
+    def summary(self) -> dict[str, object]:
         """Describe the connection without anything that identifies the account."""
-        premises = _dicts(self._premises)
+        premises = rows(self._premises, Premise)
         agreements = [
             service
             for premise in premises
-            for service in _dicts(premise.get("sASPDetails"))
+            for service in rows(premise.get("sASPDetails"), Service)
         ]
         return {
             "requests": self._requests,
@@ -497,9 +527,9 @@ class APSUsageAPI:
         if resp.status != 200 or not data.get("isLoginSuccess"):
             raise APSAuthError(f"APS login failed (HTTP {resp.status})")
 
-        redirect_url: str = data.get(
-            "redirectUrl",
-            f"{SITECORE_BASE}/en/Residential/Account/Overview/Dashboard",
+        redirect_url = (
+            text(data.get("redirectUrl"))
+            or f"{SITECORE_BASE}/en/Residential/Account/Overview/Dashboard"
         )
 
         # Step 2: Follow redirect to establish server-side session
@@ -548,20 +578,20 @@ class APSUsageAPI:
             raise APSAuthError("GetAllUserDetails returned empty response.")
 
         try:
-            full: dict[str, Any] = json.loads(raw.lstrip("\ufeff"))
+            full: object = json.loads(raw.lstrip("\ufeff"))
         except json.JSONDecodeError as err:
             raise APSAuthError("APS account response was not JSON") from err
 
-        details = full.get("Details", {})
-        profile = details.get("profileData", {})
+        details = _inner(full, "Details")
+        profile = section(_inner(details, "profileData"), Profile)
 
         if not profile:
             raise APSAuthError(
                 "profileData missing from GetAllUserDetails. "
-                "Keys: " + str(list(details.keys()))
+                f"Keys: {list(details) if isinstance(details, dict) else []}"
             )
 
-        token: str = profile.get("B2C_AccessToken", "")
+        token = text(profile.get("B2C_AccessToken"))
         if not token:
             raise APSAuthError(
                 "B2C_AccessToken not in profileData. Keys: " + str(list(profile.keys()))
@@ -581,21 +611,16 @@ class APSUsageAPI:
 
         self._b2c_access_token = token
         self._token_expiry = expiry - TOKEN_MARGIN
-        self._refresh_token = profile.get("refresh_token") or None
+        self._refresh_token = text(profile.get("refresh_token")) or None
         self._profile = profile
-        self._account_id = profile.get("AccountID")
-        self._email = profile.get("emailAddress", "")
+        self._account_id = text(profile.get("AccountID"))
+        self._email = text(profile.get("emailAddress"))
 
-        acct_res = (
-            details.get("AccountDetails", {})
-            .get("getAccountDetailsResponse", {})
-            .get("getAccountDetailsRes", {})
-        )
-        self._select_service(
-            acct_res.get("getSASPListByAccountID", {}).get("premiseDetailsList", [])
-        )
+        account = _account(_inner(details, "AccountDetails"))
+        services = section(account.get("getSASPListByAccountID"), ServiceList)
+        self._select_service(rows(services.get("premiseDetailsList"), Premise))
 
-    def _select_service(self, premise_list: list[dict[str, Any]]) -> None:
+    def _select_service(self, premise_list: list[Premise]) -> None:
         """Choose the active service agreement, which has no end date."""
         self._premises = premise_list
         self._sa_id = None
@@ -605,17 +630,17 @@ class APSUsageAPI:
         self._service = {}
 
         for premise in premise_list:
-            for sasp in premise.get("sASPDetails", []):
+            for sasp in rows(premise.get("sASPDetails"), Service):
                 # Solar production meters have no agreement ID and no end date.
                 if not sasp.get("sAID"):
                     continue
                 sa_end = sasp.get("sAEndDate", "")
                 if not sa_end:  # Empty end date = currently active
                     self._service = sasp
-                    self._sa_id = sasp.get("sAID")
-                    self._sp_id = sasp.get("sPID")
-                    self._premise_id = premise.get("premiseID")
-                    self._premise_address = sasp.get("premiseAddress", "")
+                    self._sa_id = text(sasp.get("sAID"))
+                    self._sp_id = text(sasp.get("sPID"))
+                    self._premise_id = text(premise.get("premiseID"))
+                    self._premise_address = text(sasp.get("premiseAddress"))
                     break
             if self._sa_id:
                 break
@@ -623,14 +648,14 @@ class APSUsageAPI:
         if not self._sa_id:
             # Fallback: take first SASP regardless of end date
             for premise in premise_list:
-                for sasp in premise.get("sASPDetails", []):
+                for sasp in rows(premise.get("sASPDetails"), Service):
                     if not sasp.get("sAID"):
                         continue
                     self._service = sasp
-                    self._sa_id = sasp.get("sAID")
-                    self._sp_id = sasp.get("sPID")
-                    self._premise_id = premise.get("premiseID")
-                    self._premise_address = sasp.get("premiseAddress", "")
+                    self._sa_id = text(sasp.get("sAID"))
+                    self._sp_id = text(sasp.get("sPID"))
+                    self._premise_id = text(premise.get("premiseID"))
+                    self._premise_address = text(sasp.get("premiseAddress"))
                     break
                 if self._sa_id:
                     break
@@ -656,7 +681,7 @@ class APSUsageAPI:
     async def _refresh(self) -> None:
         """Exchange the refresh token for a new access token."""
         claims = _token_claims(self._b2c_access_token or "")
-        client_id = claims.get("azp") or claims.get("aud")
+        client_id = text(claims.get("azp")) or text(claims.get("aud"))
         if not self._refresh_token or not client_id:
             raise APSAuthError("missing refresh details")
         async with self._recorded(
@@ -686,7 +711,7 @@ class APSUsageAPI:
                 sorted(data),
                 code[0] if code else None,
             )
-            token = data.get("access_token") if resp.status == 200 else None
+            token = text(data.get("access_token")) if resp.status == 200 else None
         if not token:
             raise APSAuthError("the login service returned no access token")
         expiry = _token_expiry(token)
@@ -694,7 +719,7 @@ class APSUsageAPI:
             raise APSAuthError("the login service returned an unusable token")
         self._b2c_access_token = token
         self._token_expiry = expiry - TOKEN_MARGIN
-        self._refresh_token = data.get("refresh_token") or self._refresh_token
+        self._refresh_token = text(data.get("refresh_token")) or self._refresh_token
         self._web_session = False
 
     # ------------------------------------------------------------------
@@ -725,10 +750,10 @@ class APSUsageAPI:
             data = await self._get_daily(shortened_to, today)
 
         return APSUsageData(
-            series=data.get("series") or [],
+            series=rows(data.get("series"), Reading),
             today=today,
             shortened_to=shortened_to,
-            bill_cycle_dates=data.get("billCycleDates") or [],
+            bill_cycle_dates=rows(data.get("billCycleDates"), BillCycleDate),
             account_id=self._account_id or "",
             sa_id=self._sa_id,
             sp_id=self._sp_id,
@@ -736,16 +761,16 @@ class APSUsageAPI:
             premise_address=self._premise_address or "",
         )
 
-    async def _get_daily(self, start: date, end: date) -> dict[str, Any]:
+    async def _get_daily(self, start: date, end: date) -> UsageResponse:
         return await self._get_usage(
             DAILY_USAGE_URL, startDate=start.isoformat(), endDate=end.isoformat()
         )
 
-    async def get_hourly_usage(self, day: date) -> dict[str, Any]:
+    async def get_hourly_usage(self, day: date) -> UsageResponse:
         """Fetch one day's hourly readings."""
         return await self._get_usage(HOURLY_USAGE_URL, date=day.isoformat())
 
-    async def get_hourly_range(self, start: date, end: date) -> list[Any]:
+    async def get_hourly_range(self, start: date, end: date) -> list[HourTotal]:
         """Fetch total usage for each hour, at most 365 days in one request."""
         if not self._sp_id:
             raise APSApiError("no service point")
@@ -765,14 +790,15 @@ class APSUsageAPI:
             },
             timeout=HOURLY_RANGE_TIMEOUT_SECONDS,
         )
-        return _rows(
+        return _required_rows(
             _unwrap(
                 status, data, "getHourlyUsageDataResponse", "getHourlyUsageDataRes"
             ),
             "hourlyUsageDetail",
+            HourTotal,
         )
 
-    async def get_peak_demand(self, day: date) -> list[Any]:
+    async def get_peak_demand(self, day: date) -> list[PeakDemand]:
         """Fetch the demand peak of the billing cycle that contains a day."""
         if not self._service.get("meterBadgeNumber"):
             raise APSApiError("no meter number")
@@ -791,9 +817,9 @@ class APSUsageAPI:
                 }
             },
         )
-        return _rows(_unwrap(status, data), "peakDemands")
+        return _required_rows(_unwrap(status, data), "peakDemands", PeakDemand)
 
-    async def get_bill_usage(self, start: date, end: date) -> list[Any]:
+    async def get_bill_usage(self, start: date, end: date) -> list[BillUsage]:
         """Fetch the usage of past bills."""
         status, data = await self._read(
             BILL_HISTORY_URL,
@@ -806,7 +832,7 @@ class APSUsageAPI:
                 "sa-id": self._sa_id or "",
             },
         )
-        return _rows(
+        return _required_rows(
             _unwrap(
                 status,
                 data,
@@ -814,9 +840,10 @@ class APSUsageAPI:
                 "getBilledUsageHistoryRes",
             ),
             "bills",
+            BillUsage,
         )
 
-    async def get_bill_costs(self, start: date, end: date) -> list[Any]:
+    async def get_bill_costs(self, start: date, end: date) -> list[BillCost]:
         """Fetch the cost of past bills."""
         status, data = await self._read(
             BILL_COSTS_URL,
@@ -833,31 +860,35 @@ class APSUsageAPI:
                 }
             },
         )
-        return _rows(
+        return _required_rows(
             _unwrap(
                 status, data, "getBillAndBudgetInfoResponse", "getBillAndBudgetInfoRes"
             ),
             "bills",
+            BillCost,
         )
 
-    async def get_rate_comparison(self) -> dict[str, Any]:
+    async def get_rate_comparison(self) -> RateComparison:
         """Fetch what past bills would have cost on other rate plans."""
         status, data = await self._read(
             RATE_COMPARE_URL,
             params={
                 "account-id": self._account_id or "",
                 "service-agreement-id": self._sa_id or "",
-                "user-name": self._profile.get("userId") or self._username,
+                "user-name": text(self._profile.get("userId")) or self._username,
             },
         )
-        return _unwrap(
-            status,
-            data,
-            "getResidentialRateCompareResponse",
-            "getResidentialRateCompareRes",
+        return section(
+            _unwrap(
+                status,
+                data,
+                "getResidentialRateCompareResponse",
+                "getResidentialRateCompareRes",
+            ),
+            RateComparison,
         )
 
-    async def get_charges(self) -> dict[str, Any]:
+    async def get_charges(self) -> Charges:
         """Fetch what the open billing cycle has cost so far."""
         status, data = await self._read(
             CHARGES_URL,
@@ -869,17 +900,20 @@ class APSUsageAPI:
                 "css-user": CSS_USER,
             },
         )
-        return _unwrap(
-            status, data, "getEstimatedChargesResponse", "getEstimatedChargesRes"
+        return section(
+            _unwrap(
+                status, data, "getEstimatedChargesResponse", "getEstimatedChargesRes"
+            ),
+            Charges,
         )
 
-    async def get_outage(self) -> tuple[int, Any]:
+    async def get_outage(self) -> tuple[int, object]:
         """Ask for a current outage. HTTP 400 is the normal answer without one."""
         if not self._sp_id:
             raise APSApiError("no service point")
         return await self._read(OUTAGE_URL, params={"mRID": self._sp_id})
 
-    async def get_past_outages(self) -> tuple[int, Any]:
+    async def get_past_outages(self) -> tuple[int, object]:
         """Ask for the outages since service began."""
         start = parse_date(self._service.get("sAStartDate"))
         if not self._sp_id or not start:
@@ -892,7 +926,7 @@ class APSUsageAPI:
             },
         )
 
-    async def _get_usage(self, url: str, **dates: str) -> dict[str, Any]:
+    async def _get_usage(self, url: str, **dates: str) -> UsageResponse:
         """Query a usage endpoint for the active service."""
         await self._ensure_authenticated()
 
@@ -913,7 +947,7 @@ class APSUsageAPI:
             "cSSUser": CSS_USER,
         }
         _LOGGER.debug("APS: Fetching %s %s", url.rpartition("/")[2], dates)
-        return await self._get(url, params)
+        return section(await self._get(url, params), UsageResponse)
 
     @staticmethod
     def _headers(token: str | None) -> dict[str, str]:
@@ -931,9 +965,9 @@ class APSUsageAPI:
         self,
         url: str,
         params: dict[str, str] | None = None,
-        body: dict[str, Any] | None = None,
+        body: dict[str, object] | None = None,
         timeout: float = OPTIONAL_TIMEOUT_SECONDS,
-    ) -> tuple[int, Any]:
+    ) -> tuple[int, object]:
         """Query mobi.aps.com for data that usage and billing do not depend on.
 
         Returns the status and the parsed body. It only uses a token that is still
@@ -971,7 +1005,7 @@ class APSUsageAPI:
         )
         return status, data
 
-    async def _get(self, url: str, params: dict[str, str]) -> dict[str, Any]:
+    async def _get(self, url: str, params: dict[str, str]) -> dict[str, object]:
         """Query mobi.aps.com, signing in again once if APS refuses the token."""
         name = url.rpartition("/")[2]
         url = f"{url}?{urllib.parse.urlencode(params)}"
@@ -1010,7 +1044,7 @@ class APSUsageAPI:
             raise APSApiError("Invalid APS API response")
         return data
 
-    async def get_financial_data(self) -> dict[str, Any]:
+    async def get_financial_data(self) -> AccountDetails:
         """Return the current balance, latest bill, payments and enrollment."""
         await self._ensure_authenticated()
         account = None
@@ -1032,10 +1066,12 @@ class APSUsageAPI:
         if account is None:
             account = await self._account_from_session()
         # The profile is only as recent as the last sign-in.
-        profile = self._profile if self._web_session else {}
-        fin = account.get("getAccountFinancialDetails") or {}
+        profile = self._profile if self._web_session else Profile()
+        fin = section(account.get("getAccountFinancialDetails"), Balance)
+        auto_pay = section(account.get("getAutoPayDetails"), AutoPay)
+        budget = section(account.get("checkAccountOnBudget"), Budget)
         billing = billing_details(
-            account.get("getSASPListByAccountID") or {},
+            account.get("getSASPListByAccountID"),
             self._sa_id,
             self._sp_id,
             datetime.now(ARIZONA).date(),
@@ -1050,22 +1086,15 @@ class APSUsageAPI:
             "due_date": fin.get("dueDt", profile.get("DueDate")),
             "last_payment_amount": fin.get("lastPayAmt"),
             "last_payment_date": fin.get("lastPayDt"),
-            "auto_pay": flag(
-                _section(account, "getAutoPayDetails").get(
-                    "autoPay", profile.get("autoPay")
-                )
-            ),
+            "auto_pay": flag(auto_pay.get("autoPay", profile.get("autoPay"))),
             "budget_billing": flag(
-                _section(account, "checkAccountOnBudget").get(
-                    "isEnrolledInBudget", profile.get("isEnrolledInBudget")
-                )
+                budget.get("isEnrolledInBudget", profile.get("isEnrolledInBudget"))
             ),
             "new_charges": number(fin.get("newCharges")),
             "premise_address": self._premise_address or "",
-            "rate_plan": None,  # filled by coordinator after usage fetch
         }
 
-    async def _account_from_token(self) -> dict[str, Any]:
+    async def _account_from_token(self) -> Account:
         """Read account details from mobi.aps.com, which needs no web session.
 
         Returns them with the names that the website uses.
@@ -1075,25 +1104,27 @@ class APSUsageAPI:
             ACCOUNT_DASHBOARD_URL,
             {"accountId": requested or "", "cssUser": CSS_USER},
         )
-        account = _section(
-            _section(data, "getAccountDetailsDashboardResponse"),
-            "getAccountDetailsDashboardRes",
+        account = _inner(
+            data, "getAccountDetailsDashboardResponse", "getAccountDetailsDashboardRes"
         )
-        _LOGGER.debug("APS: Account fields=%s", sorted(account or data))
-        financial = _section(account, "getAccountFinancialDetails")
-        services = _section(account, "getAccountSASPDetails")
+        _LOGGER.debug(
+            "APS: Account fields=%s",
+            sorted(account if account and isinstance(account, dict) else data),
+        )
+        financial = section(_inner(account, "getAccountFinancialDetails"), Balance)
+        services = section(_inner(account, "getAccountSASPDetails"), ServiceList)
         if not financial or not services:
             raise APSApiError("balance or service agreements missing")
         # The request can sign in again.
         if self._account_id != requested:
             raise APSApiError("APS account changed while reading billing")
         # A sign-in is no longer needed to notice a new service agreement.
-        self._select_service(services.get("premiseDetailsList") or [])
+        self._select_service(rows(services.get("premiseDetailsList"), Premise))
         if not self._sa_id:
             raise APSApiError("no service agreement")
-        basic = _section(account, "getBasicAccountDetails")
+        basic = section(_inner(account, "getBasicAccountDetails"), BasicAccount)
         # There is no flag for AutoPay, only the ID of the enrollment.
-        auto_pay = _section(basic, "autoPayDetails").get("autoPayId")
+        auto_pay = _inner(basic.get("autoPayDetails"), "autoPayId")
         return {
             "getAccountFinancialDetails": financial,
             # The website keeps the last bill beside the service agreements.
@@ -1109,7 +1140,7 @@ class APSUsageAPI:
             },
         }
 
-    async def _account_from_session(self) -> dict[str, Any]:
+    async def _account_from_session(self) -> Account:
         """Read profile and account details with the aps.com session."""
         async with self._recorded(
             "GetAllUserDetails",
@@ -1127,15 +1158,15 @@ class APSUsageAPI:
             raw = await resp.text()
 
         try:
-            full = json.loads(raw.lstrip("\ufeff"))
+            full: object = json.loads(raw.lstrip("\ufeff"))
         except json.JSONDecodeError as err:
             raise APSApiError("Invalid APS financial response") from err
 
-        if not isinstance(full, dict) or not full.get("Details"):
+        details = _inner(full, "Details")
+        if not details:
             raise APSApiError("APS account details missing")
-        details = full["Details"]
-        profile = details.get("profileData") or {}
-        account = _account(details.get("AccountDetails"))
+        profile = section(_inner(details, "profileData"), Profile)
+        account = _account(_inner(details, "AccountDetails"))
         if not account:
             raise APSApiError("APS billing details missing")
         if not isinstance(account.get("getAccountFinancialDetails") or {}, dict):

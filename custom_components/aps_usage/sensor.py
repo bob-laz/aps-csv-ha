@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import date, datetime
-from typing import Any
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -26,6 +25,7 @@ from .api import APSUsageData
 from .billing import number, parse_date
 from .coordinator import APSConfigEntry, APSDataCoordinator
 from .entity import APSEntity
+from .models import FinancialData
 
 # The coordinator does the fetching, so entities need no limit of their own.
 PARALLEL_UPDATES = 0
@@ -63,16 +63,14 @@ class _APSBase(APSEntity, SensorEntity):
         return None
 
     @property
-    def _financial(self) -> dict[str, Any]:
-        data = self.coordinator.data or {}
-        financial: dict[str, Any] = data.get("financial", {})
-        return financial
+    def _financial(self) -> FinancialData:
+        return self.coordinator.data["financial"] if self.coordinator.data else {}
 
     @property
-    def extra_state_attributes(self) -> dict[str, Any]:
+    def extra_state_attributes(self) -> dict[str, object]:
         fin = self._financial
         usage = self._usage
-        attrs: dict[str, Any] = {
+        attrs: dict[str, object] = {
             "account_id": fin.get("account_id", ""),
             "premise_address": fin.get("premise_address", ""),
         }
@@ -115,7 +113,7 @@ class APSCurrentCycleKwhSensor(_APSBase):
         return usage.current_cycle_kwh if usage else None
 
     @property
-    def extra_state_attributes(self) -> dict[str, Any]:
+    def extra_state_attributes(self) -> dict[str, object]:
         attrs = super().extra_state_attributes
         attrs["rate_plan"] = self._financial.get("rate_plan")
         if usage := self._usage:
@@ -191,7 +189,7 @@ class APSBalanceSensor(_APSBase):
         return number(self._financial.get("outstanding_balance"))
 
     @property
-    def extra_state_attributes(self) -> dict[str, Any]:
+    def extra_state_attributes(self) -> dict[str, object]:
         fin = self._financial
         return {
             "account_id": fin.get("account_id", ""),
@@ -233,7 +231,7 @@ class APSLastPaymentSensor(_APSBase):
         return number(self._financial.get("last_payment_amount"))
 
     @property
-    def extra_state_attributes(self) -> dict[str, Any]:
+    def extra_state_attributes(self) -> dict[str, object]:
         return {
             "last_payment_date": self._financial.get("last_payment_date"),
             "account_id": self._financial.get("account_id", ""),
@@ -375,7 +373,5 @@ class APSDetailSensor(APSEntity, SensorEntity):
             value = data["usage"].yesterday_value(description.daily_field)
             # APS sends 0 degrees until it has a temperature.
             return (value or None) if description.daily_field == "avgTemp" else value
-        stored: str | date | datetime | float | None = data["financial"].get(
-            description.key
-        )
-        return stored
+        known = data["financial"].get(description.key)
+        return known if isinstance(known, str | date | float | int) else None

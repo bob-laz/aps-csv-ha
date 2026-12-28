@@ -25,6 +25,12 @@ source = ["custom_components/aps_usage"]
 [tool.mypy]
 strict = true
 files = ["custom_components/aps_usage"]
+disallow_any_explicit = true
+
+[[tool.mypy.overrides]]
+# Home Assistant's own config flow methods take dict[str, Any].
+module = "aps_usage.config_flow"
+disallow_any_explicit = false
 
 [tool.ruff]
 extend-exclude = [".venv*"]

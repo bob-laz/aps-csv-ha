@@ -13,6 +13,7 @@ All in `custom_components/aps_usage/`:
 
 - `api.py`: sign-in, requests to APS, and `APSUsageData` (daily readings and totals)
 - `billing.py`: turns the billing response into values; tolerant parsing helpers
+- `models.py`: types for APS responses and for the values read from them
 - `offpeak.py`: weekends and APS holidays, which have no on-peak hours
 - `statistics.py`: imports hourly readings as external long-term statistics
 - `__init__.py`: setup and unloading
@@ -61,6 +62,9 @@ Change them together, then run `uv lock --project tests/minimum`.
 - Names, states and error texts live in `strings.json`, with an identical copy in
   `translations/en.json`. Icons live in `icons.json`, only where the device class's own icon
   is not specific enough. A new English name changes the entity ID of new installs.
+- Do not use `Any`; the type check rejects it outside `config_flow.py`. Describe APS data in
+  `models.py`. Fields of a response are `object`, because APS may send anything: read them
+  with the helpers in `billing.py`, such as `section`, `rows`, `text` and `number`.
 - Show unknown rather than a guess. A blank reading is not zero, and another day's reading
   never stands in for yesterday's. The exception is an off-peak day, where on-peak and
   super off-peak values are 0.

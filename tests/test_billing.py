@@ -30,6 +30,7 @@ from custom_components.aps_usage.billing import (
     minute_of_day,
     number,
     parse_date,
+    text,
 )
 from custom_components.aps_usage.const import DOMAIN
 from custom_components.aps_usage.coordinator import APSDataCoordinator
@@ -335,6 +336,8 @@ class BillingTests(unittest.TestCase):
         self.assertEqual(minute_of_day("12:30 AM"), 30)
         for value in (True, None, "nan", "inf", "12 kWh", 10**400):
             self.assertIsNone(number(value), value)
+        for value, expected in ((True, None), ({}, None), (12, "12"), ("a", "a")):
+            self.assertEqual(text(value), expected)
         for services, latest in ((None, None), ([], []), ({}, "none")):
             data = {"premiseDetailsList": services, "latestBillDetails": latest}
             for response in (services, data):

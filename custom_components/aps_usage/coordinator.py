@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from datetime import timedelta
-from typing import Any
 
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
@@ -12,9 +11,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .api import APSAuthError, APSInvalidCredentials, APSUsageAPI, APSUsageData
-from .billing import parse_date
+from .api import APSAuthError, APSInvalidCredentials, APSUsageAPI
+from .billing import parse_date, text
 from .const import DAYS_OF_HISTORY, DOMAIN, UPDATE_INTERVAL_SECONDS
+from .models import APSData, FinancialData, OptionalValues
 from .optional import APSOptionalData
 from .statistics import APSStatistics
 
@@ -32,7 +32,7 @@ def _update_failed(key: str, err: Exception) -> UpdateFailed:
     )
 
 
-class APSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+class APSDataCoordinator(DataUpdateCoordinator[APSData]):
     """Coordinator fetching both usage and financial data on a schedule."""
 
     def __init__(
@@ -49,26 +49,25 @@ class APSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=timedelta(seconds=UPDATE_INTERVAL_SECONDS),
         )
 
-    async def _async_update_data(self) -> dict[str, Any]:
+    async def _async_update_data(self) -> APSData:
         """Fetch usage + financial data and return combined dict."""
         try:
             # Billing first: it finds the service agreement that usage is read for.
-            financial: dict[str, Any] = await self.api.get_financial_data()
-            usage: APSUsageData = await self.api.get_daily_usage(DAYS_OF_HISTORY)
-            usage.cycle_start = financial.get("bill_segment_end_date")
-            financial.update(usage.cycle_peak())
-            financial["latest_usage_date"] = parse_date(usage.latest_date)
-            # Attach rate plan from usage data
-            financial["rate_plan"] = next(
-                (
-                    row["effRateSchedule"]
-                    for row in reversed(usage.series)
-                    if row.get("effRateSchedule")
-                ),
-                None,
+            account = await self.api.get_financial_data()
+            usage = await self.api.get_daily_usage(DAYS_OF_HISTORY)
+            usage.cycle_start = account.get("bill_segment_end_date")
+            rate_plans = (
+                text(row.get("effRateSchedule")) for row in reversed(usage.series)
             )
-            financial.update(await self.optional.async_update(usage, financial))
-            return {"usage": usage, "financial": financial}
+            financial: FinancialData = {
+                **OptionalValues(),
+                **account,
+                **usage.cycle_peak(),
+                "latest_usage_date": parse_date(usage.latest_date),
+                "rate_plan": next((plan for plan in rate_plans if plan), None),
+            }
+            optional = await self.optional.async_update(usage, financial)
+            return {"usage": usage, "financial": {**financial, **optional}}
         except APSInvalidCredentials as err:
             # Stops polling, so a changed password is not retried until APS locks
             # the account, and asks the user for the new one.

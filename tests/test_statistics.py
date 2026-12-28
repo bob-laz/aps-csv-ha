@@ -144,7 +144,7 @@ class ServiceAgreementTests(unittest.IsolatedAsyncioTestCase):
         response = api._session.request.return_value.__aenter__.return_value
         good = {
             "getHourlyUsageDataResponse": {
-                "getHourlyUsageDataRes": {"hourlyUsageDetail": [1]}
+                "getHourlyUsageDataRes": {"hourlyUsageDetail": [{"Usg": 1}]}
             }
         }
         first, last = date(2026, 2, 8), date(2027, 2, 7)
@@ -158,7 +158,7 @@ class ServiceAgreementTests(unittest.IsolatedAsyncioTestCase):
         api._token_expiry = datetime(2100, 1, 1, tzinfo=UTC)
         response.status = 200
         response.text = AsyncMock(return_value=json.dumps(good))
-        self.assertEqual(await api.get_hourly_range(first, last), [1])
+        self.assertEqual(await api.get_hourly_range(first, last), [{"Usg": 1}])
         call = api._session.request.call_args
         self.assertEqual(call.args[0], "POST")
         body = call.kwargs["json"]["getSimpleUsageDataRequest"]["getSimpleUsageDataReq"]
