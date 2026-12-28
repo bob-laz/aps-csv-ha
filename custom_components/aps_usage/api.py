@@ -121,7 +121,7 @@ def _token_claims(token: str) -> dict[str, Any]:
     try:
         body = token.split(".")[1]
         claims = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-    except (IndexError, ValueError, AttributeError):
+    except IndexError, ValueError, AttributeError:
         return {}
     return claims if isinstance(claims, dict) else {}
 
@@ -130,7 +130,7 @@ def _token_expiry(token: str) -> datetime | None:
     """Return when a JWT expires."""
     try:
         return datetime.fromtimestamp(_token_claims(token)["exp"], UTC)
-    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+    except KeyError, TypeError, ValueError, OverflowError, OSError:
         return None
 
 

@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 
 import aiohttp
-import voluptuous as vol
+import probatio
 from homeassistant import config_entries
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
@@ -17,15 +17,13 @@ from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
-# Newer Home Assistant versions use probatio. The oldest supported one needs voluptuous,
-# which still works but fails type checks.
-STEP_USER_DATA_SCHEMA = vol.Schema(
+STEP_USER_DATA_SCHEMA = probatio.Schema(
     {
-        vol.Required(CONF_USERNAME): str,
-        vol.Required(CONF_PASSWORD): str,
+        probatio.Required(CONF_USERNAME): str,
+        probatio.Required(CONF_PASSWORD): str,
     }
 )
-STEP_REAUTH_DATA_SCHEMA = vol.Schema({vol.Required(CONF_PASSWORD): str})
+STEP_REAUTH_DATA_SCHEMA = probatio.Schema({probatio.Required(CONF_PASSWORD): str})
 
 
 class APSUsageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -74,7 +72,7 @@ class APSUsageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="user",
-            data_schema=STEP_USER_DATA_SCHEMA,  # type: ignore[arg-type]
+            data_schema=STEP_USER_DATA_SCHEMA,
             errors=errors,
         )
 
@@ -102,7 +100,7 @@ class APSUsageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=self.add_suggested_values_to_schema(
-                STEP_USER_DATA_SCHEMA,  # type: ignore[arg-type]
+                STEP_USER_DATA_SCHEMA,
                 {CONF_USERNAME: (user_input or entry.data)[CONF_USERNAME]},
             ),
             errors=errors,
@@ -137,7 +135,7 @@ class APSUsageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=STEP_REAUTH_DATA_SCHEMA,  # type: ignore[arg-type]
+            data_schema=STEP_REAUTH_DATA_SCHEMA,
             description_placeholders={"username": username},
             errors=errors,
         )
