@@ -76,6 +76,36 @@ class APSUsageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> config_entries.ConfigFlowResult:
+        """Change the login, and keep the entry, its entities and history."""
+        entry = self._get_reconfigure_entry()
+        old_username = entry.data[CONF_USERNAME]
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            username = user_input[CONF_USERNAME]
+            account_id, error = await self._sign_in(username, user_input[CONF_PASSWORD])
+            if not error:
+                await self.async_set_unique_id(account_id)
+                self._abort_if_unique_id_mismatch(reason="different_account")
+                # Leave a title that the user chose.
+                title = username if entry.title == old_username else entry.title
+                return self.async_update_reload_and_abort(
+                    entry, title=title, data_updates=user_input
+                )
+            errors["base"] = error
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                STEP_USER_DATA_SCHEMA,
+                {CONF_USERNAME: (user_input or entry.data)[CONF_USERNAME]},
+            ),
+            errors=errors,
+        )
+
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]
     ) -> config_entries.ConfigFlowResult:
@@ -96,8 +126,10 @@ class APSUsageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if not error:
                 await self.async_set_unique_id(account_id)
                 self._abort_if_unique_id_mismatch(reason="wrong_account")
+                # Both, in case the username was changed while this one was checked.
                 return self.async_update_reload_and_abort(
-                    entry, data_updates={CONF_PASSWORD: password}
+                    entry,
+                    data_updates={CONF_USERNAME: username, CONF_PASSWORD: password},
                 )
             errors["base"] = error
 

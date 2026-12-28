@@ -22,17 +22,31 @@
         "data_description": {
           "password": "The password that works at aps.com now."
         }
+      },
+      "reconfigure": {
+        "title": "Change your APS login",
+        "description": "Enter the username and password that you use at aps.com now. Your entities and history are kept.",
+        "data": {
+          "username": "APS account username (email)",
+          "password": "APS account password"
+        },
+        "data_description": {
+          "username": "The username you use to sign in at aps.com.",
+          "password": "Stored only in Home Assistant and sent only to APS."
+        }
       }
     },
     "error": {
       "invalid_auth": "Invalid username or password.",
       "cannot_connect": "Could not sign in to APS right now. Check your internet connection, or try again in a few minutes.",
-      "unknown": "An unexpected error occurred \u2014 check the Home Assistant logs."
+      "unknown": "An unexpected error occurred — check the Home Assistant logs."
     },
     "abort": {
       "already_configured": "This APS account is already configured.",
       "reauth_successful": "The new APS password works and has been saved.",
-      "wrong_account": "This login now belongs to a different APS account, so the password was not saved. To use the new account, delete this entry and add the integration again."
+      "wrong_account": "This login now belongs to a different APS account, so the password was not saved. To use the new account, delete this entry and add the integration again.",
+      "reconfigure_successful": "The new APS login works and has been saved.",
+      "different_account": "This login belongs to a different APS account, so nothing was changed. To track that account too, add the integration again."
     }
   },
   "entity": {
@@ -86,6 +100,196 @@
           "off": "None reported"
         }
       }
+    },
+    "sensor": {
+      "yesterday_kwh": {
+        "name": "Yesterday usage"
+      },
+      "current_cycle_kwh": {
+        "name": "Current cycle usage"
+      },
+      "thirty_day_kwh": {
+        "name": "Last 30 days usage"
+      },
+      "on_peak_yesterday": {
+        "name": "Yesterday on-peak usage"
+      },
+      "off_peak_yesterday": {
+        "name": "Yesterday off-peak usage"
+      },
+      "balance": {
+        "name": "Current balance"
+      },
+      "due_date": {
+        "name": "Bill due date"
+      },
+      "last_payment": {
+        "name": "Last payment amount"
+      },
+      "bill_segment_end_date": {
+        "name": "Last meter read date"
+      },
+      "bill_date": {
+        "name": "Last bill date"
+      },
+      "service_start": {
+        "name": "Service start date"
+      },
+      "rate_plan_start": {
+        "name": "Rate plan start date"
+      },
+      "latest_usage_date": {
+        "name": "Usage data through"
+      },
+      "last_payment_day": {
+        "name": "Last payment date"
+      },
+      "auto_pay_date": {
+        "name": "AutoPay withdrawal date"
+      },
+      "late_payment_charge_date": {
+        "name": "Late fee date"
+      },
+      "cycle_peak_date": {
+        "name": "Current cycle peak date"
+      },
+      "bill_average_temperature": {
+        "name": "Last bill average temperature"
+      },
+      "yesterday_average_temperature": {
+        "name": "Yesterday average temperature"
+      },
+      "new_charges": {
+        "name": "New charges"
+      },
+      "bill_beginning_balance": {
+        "name": "Last bill starting balance"
+      },
+      "bill_payments": {
+        "name": "Last bill payments"
+      },
+      "bill_adjustments": {
+        "name": "Last bill adjustments"
+      },
+      "bill_corrections": {
+        "name": "Last bill corrections"
+      },
+      "bill_charges": {
+        "name": "Last bill charges"
+      },
+      "bill_ending_balance": {
+        "name": "Last bill ending balance"
+      },
+      "last_bill_usage": {
+        "name": "Last bill usage"
+      },
+      "year_ago_bill_usage": {
+        "name": "Year-ago bill usage"
+      },
+      "bill_usage_change": {
+        "name": "Bill usage change from a year ago"
+      },
+      "year_ago_bill_charges": {
+        "name": "Year-ago bill charges"
+      },
+      "bill_charges_change": {
+        "name": "Bill charges change from a year ago"
+      },
+      "lowest_cost_plan_savings": {
+        "name": "Lowest-cost rate plan savings"
+      },
+      "auto_pay_amount": {
+        "name": "AutoPay amount"
+      },
+      "cycle_charges": {
+        "name": "Current cycle charges so far"
+      },
+      "cycle_daily_cost": {
+        "name": "Current cycle average cost per day"
+      },
+      "cycle_demand_charge": {
+        "name": "Current cycle peak demand charge"
+      },
+      "yesterday_demand_charge": {
+        "name": "Yesterday demand charge"
+      },
+      "yesterday_energy_charge": {
+        "name": "Yesterday energy charge"
+      },
+      "yesterday_on_peak_charge": {
+        "name": "Yesterday on-peak charge"
+      },
+      "yesterday_off_peak_charge": {
+        "name": "Yesterday off-peak charge"
+      },
+      "yesterday_super_off_peak_charge": {
+        "name": "Yesterday super off-peak charge"
+      },
+      "yesterday_estimated_charge": {
+        "name": "Yesterday estimated energy charge"
+      },
+      "yesterday_super_off_peak": {
+        "name": "Yesterday super off-peak usage"
+      },
+      "yesterday_overnight": {
+        "name": "Yesterday overnight usage"
+      },
+      "estimated_total": {
+        "name": "Yesterday estimated total usage"
+      },
+      "estimated_on_peak": {
+        "name": "Yesterday estimated on-peak usage"
+      },
+      "estimated_off_peak": {
+        "name": "Yesterday estimated off-peak usage"
+      },
+      "estimated_super_off_peak": {
+        "name": "Yesterday estimated super off-peak usage"
+      },
+      "estimated_overnight": {
+        "name": "Yesterday estimated overnight usage"
+      },
+      "cycle_peak_time": {
+        "name": "Current cycle peak time"
+      },
+      "last_outage": {
+        "name": "Last power outage"
+      },
+      "last_outage_duration": {
+        "name": "Last power outage duration"
+      },
+      "billing_days": {
+        "name": "Last bill length"
+      },
+      "read_type": {
+        "name": "Last meter read type"
+      },
+      "rate_plan": {
+        "name": "Rate plan"
+      },
+      "lowest_cost_plan": {
+        "name": "Lowest-cost rate plan"
+      },
+      "yesterday_demand": {
+        "name": "Yesterday on-peak demand"
+      },
+      "cycle_peak_demand": {
+        "name": "Current cycle peak demand"
+      }
+    }
+  },
+  "exceptions": {
+    "invalid_auth": {
+      "message": "APS rejected the saved username or password"
+    },
+    "cannot_sign_in": {
+      "message": "APS authentication error: {error}"
+    },
+    "cannot_connect": {
+      "message": "APS connection error: {error}"
+    },
+    "unexpected_error": {
+      "message": "APS unexpected error: {error}"
     }
   }
 }

@@ -13,6 +13,18 @@ integration by [Conexo Casa](https://github.com/Conexo-Casa). It has changed too
 to merge back, so please report problems with this version here and not to the
 original project.
 
+## What You Can Do With It
+
+- See each hour's APS usage in the [Energy dashboard](#energy-dashboard), without a
+  monitor in your electrical panel.
+- Follow the bill as it builds up: charges so far, average cost per day, and the demand
+  peak that sets the demand charge.
+- Get a [notification when APS reports an outage](#outage-notification), or before a bill
+  is due.
+- Check whether another APS rate plan would have cost less.
+
+It is not suited to reacting to usage as it happens. See [Known limitations](#known-limitations).
+
 ---
 
 ## Sensors
@@ -109,9 +121,10 @@ Blindly clearing a live tracker at statement arrival can discard an early peak.
 | Optional (disabled by default) | Year-ago bill usage and charges, overnight usage, estimated kWh by period, estimated energy charge, total and per-period energy charges |
 
 AutoPay, budget billing, online bill, payment status, power outage, and estimated or missing
-readings show worded states. Automations use `on` and `off` for them. APS does
-not document what its "ready to view" flag means, so **Online bill** can read
-"Not ready" after a bill has been issued.
+readings show worded states. The outage, payment status and missing readings entities have
+the `problem` device class. Automations use `on` and `off` for all of them. APS does not
+document what its "ready to view" flag means, so **Online bill** can read "Not ready"
+after a bill has been issued.
 
 Use the device's entity list to enable optional fields when APS supplies them.
 Blank values remain unknown, with one exception: after a weekend or an APS holiday,
@@ -204,6 +217,8 @@ The integration will authenticate, auto-detect your active service agreement, an
 Each APS account can be added once.
 
 To use several APS logins, add the integration once for each. Every login gets its own device, entities and hourly history. Each device is called **APS Usage**, so give it another name, such as "APS Cabin", when Home Assistant asks after setup. You can also rename it later.
+
+To change the username or password later, open **⋮** next to the account and choose **Reconfigure**. Your entities and history are kept. The new login must belong to the same APS account.
 
 If you delete an account and add it again within 30 days, Home Assistant restores the same entities with your names and settings.
 
@@ -416,6 +431,18 @@ daily requests fails, only its own sensors are affected. Usage and billing still
 
 ---
 
+## Known Limitations
+
+- **Not live:** APS posts usage about a day late and can revise recent days.
+- **One service address per APS account:** the active one. Others can't be chosen.
+- **Older hours have no on-peak split:** APS gives only the total for the hours before the
+  first 30 days.
+- **Read-only:** you can't pay a bill, change your rate plan or report an outage.
+- **Unofficial:** APS offers no public API, so a change at APS can stop updates until the
+  integration is updated.
+
+---
+
 ## Removing the Integration
 
 1. Go to **Settings → Devices & Services → APS Usage**.
@@ -446,7 +473,7 @@ Check **Settings → System → Logs** and filter for `aps_usage`. Common causes
 | Error | Cause | Fix |
 |-------|-------|-----|
 | `APS authentication error` | APS is limiting sign-ins or changed its response | Nothing to do; it retries at the next hourly update |
-| `Connection error` | HA can't reach aps.com | Check HA network / DNS |
+| `APS connection error` | HA can't reach aps.com | Check HA network / DNS |
 | `No active service agreement` | All SAs have end dates | Open a GitHub issue with your account type |
 | `Login request blocked` | Imperva WAF challenge | Retry in 15 minutes (auto-recovers) |
 

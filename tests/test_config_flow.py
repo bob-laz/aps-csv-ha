@@ -207,6 +207,90 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entry.data, LOGIN)
         self.assertEqual(entry.unique_id, "account-1")
 
+    async def reconfigure(self, entry):
+        flow = await self.hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id}
+        )
+        self.assertEqual((flow["type"], flow["step_id"]), ("form", "reconfigure"))
+        return flow
+
+    async def test_login_can_be_changed_without_losing_entities(self):
+        await self.submit()
+        [entry] = self.entries()
+        registry = er.async_get(self.hass)
+        before = {e.entity_id: e.unique_id for e in registry.entities.values()}
+        flow = await self.reconfigure(entry)
+        for key in flow["data_schema"].schema:
+            expected = {"suggested_value": "example"} if key == "username" else None
+            self.assertEqual(key.description, expected)
+
+        new = {"username": "renamed", "password": "new"}
+        for failure, error in FAILURES:
+            with self.subTest(error=error, failure=failure):
+                self.sign_in.side_effect = failure
+                flow = await self.answer(flow, new)
+                self.assertEqual(flow["errors"], {"base": error})
+                self.assertEqual(entry.data, LOGIN)
+        self.sign_in.side_effect = None
+        result = await self.answer(flow, new)
+        self.assertEqual(result["reason"], "reconfigure_successful")
+        self.assertEqual((entry.title, entry.data), ("renamed", new))
+        self.assertEqual(self.entries(), [entry])
+        self.assertIs(entry.state, ConfigEntryState.LOADED)
+        after = {e.entity_id: e.unique_id for e in registry.entities.values()}
+        self.assertEqual(after, before)
+
+        # A title that the user chose stays.
+        self.hass.config_entries.async_update_entry(entry, title="Cabin")
+        await self.answer(await self.reconfigure(entry), LOGIN)
+        self.assertEqual((entry.title, entry.data), ("Cabin", LOGIN))
+
+    async def test_username_and_password_that_were_checked_together_are_saved(self):
+        await self.submit()
+        [entry] = self.entries()
+        self.usage.side_effect = APSInvalidCredentials("rejected")
+        await entry.runtime_data.async_refresh()
+        await self.hass.async_block_till_done()
+        [prompt] = self.prompts()
+        self.usage.side_effect = lambda *_: usage_data()
+
+        def change_login():
+            self.hass.config_entries.async_update_entry(
+                entry, data={"username": "renamed", "password": "other"}
+            )
+
+        self.sign_in.side_effect = change_login
+        await self.answer(prompt, {"password": "new"})
+        self.assertEqual(entry.data, {**LOGIN, "password": "new"})
+
+    async def test_login_for_another_account_is_not_saved(self):
+        await self.submit()
+        [entry] = self.entries()
+        self.account = "account-2"
+        result = await self.answer(
+            await self.reconfigure(entry), {"username": "other", "password": "new"}
+        )
+        self.assertEqual(result["reason"], "different_account")
+        self.assertEqual((entry.title, entry.data), ("example", LOGIN))
+        self.assertEqual(entry.unique_id, "account-1")
+
+    async def test_failed_updates_are_worded(self):
+        await self.submit()
+        [entry] = self.entries()
+        for error, message in (
+            (APSAuthError("HTTP 403"), "APS authentication error: HTTP 403"),
+            (aiohttp.ClientError("offline"), "APS connection error: offline"),
+            (TimeoutError(), "APS unexpected error: TimeoutError"),
+            (
+                APSInvalidCredentials("no"),
+                "APS rejected the saved username or password",
+            ),
+        ):
+            with self.subTest(error=error):
+                self.usage.side_effect = error
+                await entry.runtime_data.async_refresh()
+                self.assertEqual(str(entry.runtime_data.last_exception), message)
+
     async def test_accounts_have_their_own_devices_and_statistics(self):
         usernames = ["example", "other@example.com"]
         with patch(

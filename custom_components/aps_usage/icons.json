@@ -1,0 +1,77 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "auto_pay": {
+        "default": "mdi:autorenew-off",
+        "state": {
+          "on": "mdi:autorenew"
+        }
+      },
+      "bill_past_due": {
+        "default": "mdi:credit-card-check-outline",
+        "state": {
+          "on": "mdi:credit-card-clock"
+        }
+      },
+      "bill_ready": {
+        "default": "mdi:file-clock-outline",
+        "state": {
+          "on": "mdi:file-check-outline"
+        }
+      },
+      "budget_billing": {
+        "default": "mdi:scale-unbalanced",
+        "state": {
+          "on": "mdi:scale-balance"
+        }
+      },
+      "estimated_data": {
+        "default": "mdi:check-circle-outline",
+        "state": {
+          "on": "mdi:approximately-equal"
+        }
+      },
+      "missing_data": {
+        "default": "mdi:check-circle-outline",
+        "state": {
+          "on": "mdi:database-alert-outline"
+        }
+      },
+      "power_outage": {
+        "default": "mdi:transmission-tower",
+        "state": {
+          "on": "mdi:transmission-tower-off"
+        }
+      }
+    },
+    "sensor": {
+      "current_cycle_kwh": {
+        "default": "mdi:home-lightning-bolt"
+      },
+      "due_date": {
+        "default": "mdi:calendar-clock"
+      },
+      "last_payment": {
+        "default": "mdi:check-circle"
+      },
+      "lowest_cost_plan": {
+        "default": "mdi:file-star-outline"
+      },
+      "off_peak_yesterday": {
+        "default": "mdi:lightning-bolt-outline"
+      },
+      "on_peak_yesterday": {
+        "default": "mdi:lightning-bolt-circle"
+      },
+      "rate_plan": {
+        "default": "mdi:file-document-outline"
+      },
+      "read_type": {
+        "default": "mdi:meter-electric-outline"
+      },
+      "thirty_day_kwh": {
+        "default": "mdi:calendar-month"
+      }
+    }
+  }
+}

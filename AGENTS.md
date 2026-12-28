@@ -58,6 +58,9 @@ Change them together, then run `uv lock --project tests/minimum`.
   include the username, because they cannot be renamed.
 - Entity names are plain words without an "APS" prefix, because the device name supplies
   it. On/off entities get translated states that say what they mean.
+- Names, states and error texts live in `strings.json`, with an identical copy in
+  `translations/en.json`. Icons live in `icons.json`, only where the device class's own icon
+  is not specific enough. A new English name changes the entity ID of new installs.
 - Show unknown rather than a guess. A blank reading is not zero, and another day's reading
   never stands in for yesterday's. The exception is an off-peak day, where on-peak and
   super off-peak values are 0.
