@@ -31,8 +31,8 @@ The new entities start without the old ones' history.
 | Yesterday usage | `sensor.aps_usage_yesterday_usage` | kWh | Prior day's total electricity usage |
 | Yesterday on-peak usage | `sensor.aps_usage_yesterday_on_peak_usage` | kWh | Prior day's on-peak (4–7 PM weekdays) usage |
 | Yesterday off-peak usage | `sensor.aps_usage_yesterday_off_peak_usage` | kWh | Prior day's off-peak usage |
-| Current cycle usage | `sensor.aps_usage_current_cycle_usage` | kWh | Total kWh since current billing cycle started |
-| Last 30 days usage | `sensor.aps_usage_last_30_days_usage` | kWh | Rolling 30-day energy total |
+| Current cycle usage | `sensor.aps_usage_current_cycle_usage` | kWh | Total kWh since current billing cycle started, including today's hours so far |
+| Last 30 days usage | `sensor.aps_usage_last_30_days_usage` | kWh | Total of the last 30 complete days that APS has posted, without today |
 | Current balance | `sensor.aps_usage_current_balance` | USD | Outstanding bill amount |
 | Bill due date | `sensor.aps_usage_bill_due_date` | date | Next payment due date |
 | Last payment amount | `sensor.aps_usage_last_payment_amount` | USD | Most recent payment amount |

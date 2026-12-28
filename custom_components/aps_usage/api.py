@@ -247,14 +247,14 @@ class APSUsageData:
         """Sum daily estimates from the confirmed boundary, inclusive."""
         if not self.cycle_start or not self.days or self.cycle_start < min(self.days):
             return None
-        return self._sum_since(self.cycle_start)
+        return self._sum(self.cycle_start, self.today)
 
-    def _sum_since(self, start: date) -> float | None:
-        """Sum reported kWh over a daily window through today's update."""
+    def _sum(self, start: date, end: date) -> float | None:
+        """Sum reported kWh over a daily window, including both dates."""
         readings = [
             value
             for day, row in self.days.items()
-            if start <= day <= self.today and (value := self.total(row)) is not None
+            if start <= day <= end and (value := self.total(row)) is not None
         ]
         return round(sum(readings), 2) if readings else None
 
@@ -302,9 +302,12 @@ class APSUsageData:
         }
 
     def period_kwh(self, days: int) -> float | None:
-        """Total kWh over the last N days."""
-        start = self.today - timedelta(days=days - 1)
-        return self._sum_since(start)
+        """Total kWh over the N days through the last complete one.
+
+        Counting back from today would drop a day until APS posts yesterday.
+        """
+        end = parse_date(self.latest_date)
+        return self._sum(end - timedelta(days=days - 1), end) if end else None
 
 
 class APSUsageAPI:
