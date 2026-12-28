@@ -19,6 +19,7 @@ PEAK = "getbilledpeakdemandsbydates"
 USAGE = "getbilledusagehistory"
 COSTS = "billandbudgetinfo"
 PLANS = "getresidentialratecompare"
+CHARGES = "getestimatedcharges"
 OUTAGE = "getactiveincidents"
 OUTAGES = "getarchivedincidents"
 
@@ -96,6 +97,20 @@ def plans(*rows, **extra):
     }
 
 
+def charges(days="16", total="120.45", average="7.53", **extra):
+    return {
+        "getEstimatedChargesResponse": {
+            "getEstimatedChargesRes": {
+                "billingDays": days,
+                "totalChargeAmt": total,
+                "avgDailyChargeAmt": average,
+                "returnCode": "",
+                **extra,
+            }
+        }
+    }
+
+
 def outages(*periods):
     return {
         "archivedIncidentCallReply": {
@@ -113,6 +128,7 @@ ENDS = ("2026-01-08", "2026-02-06", "2026-03-10", "2027-01-08", "2027-02-08")
 # What APS answers when all is well, by the end of the address
 ANSWERS = {
     PEAK: (200, peak()),
+    CHARGES: (200, charges()),
     OUTAGE: (400, NO_OUTAGE),
     OUTAGES: (200, outages(LAST_OUTAGE)),
     USAGE: (200, bills(*ENDS)),
@@ -491,6 +507,40 @@ class OutageTests(Case):
         self.answers[OUTAGES] = (500, "")
         values, _ = await self.update(hours=24)
         self.assertIsNone(values.get("last_outage"))
+
+
+class ChargesTests(Case):
+    async def test_every_update(self):
+        for total in ("120.45", "118.20"):  # revised down
+            self.answers[CHARGES] = (200, charges(total=total))
+            values, requests = await self.update(hours=1)
+            self.assertEqual(requests.count(CHARGES), 1)
+            self.assertEqual(values["cycle_charges"], float(total))
+            self.assertEqual(values["cycle_daily_cost"], 7.53)
+
+    async def test_unavailable_is_unknown(self):
+        for answer in (
+            charges("0"),
+            charges(""),
+            charges("x"),
+            charges(None),
+            charges(total="", average=""),
+            charges(total="SECRET", average="NaN"),
+            charges(ineligibleReasons=["x"]),
+            charges(returnCode="9"),
+            {},
+        ):
+            with self.subTest(answer=answer):
+                self.answers[CHARGES] = (200, answer)
+                values, _ = await self.update()
+                self.assertIsNone(values.get("cycle_charges"))
+                self.assertIsNone(values.get("cycle_daily_cost"))
+                # Only these two are affected.
+                self.assertEqual(values["last_bill_usage"], 104)
+        self.answers[CHARGES] = (200, charges(average=""))
+        values, _ = await self.update()
+        self.assertEqual(values["cycle_charges"], 120.45)
+        self.assertIsNone(values["cycle_daily_cost"])
 
 
 if __name__ == "__main__":

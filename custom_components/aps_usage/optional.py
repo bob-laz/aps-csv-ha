@@ -140,6 +140,17 @@ def compare_plans(comparison: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def charges_so_far(charges: dict[str, Any]) -> dict[str, Any]:
+    """Return the cost of the open cycle through yesterday, with taxes and fees."""
+    # APS's website takes 0 days as "not available".
+    if not number(charges.get("billingDays")) or charges.get("ineligibleReasons"):
+        return {}
+    return {
+        "cycle_charges": number(charges.get("totalChargeAmt")),
+        "cycle_daily_cost": number(charges.get("avgDailyChargeAmt")),
+    }
+
+
 def _no_incident(*texts: Any) -> bool:
     return any(isinstance(text, str) and _NO_INCIDENT.search(text) for text in texts)
 
@@ -227,10 +238,10 @@ class APSOptionalData:
         service = (usage.account_id, usage.sa_id, usage.sp_id)
         peak = financial.get("cycle_peak_date"), financial.get("cycle_peak_demand")
         issued = financial.get("bill_date")
-        # The only one that is worth reading every hour. When an outage starts or ends,
-        # the history is read again. It is also not kept from an earlier day, because
-        # another outage may have followed.
-        outage = await self._outage(usage)
+        # These two change during the day, so they are read at every update.
+        outage, charges = await asyncio.gather(self._outage(usage), self._charges())
+        # The outage history is read again when an outage starts or ends. It is not
+        # kept from an earlier day, because another outage may have followed.
         found = await asyncio.gather(
             self._daily(
                 "last outage",
@@ -252,8 +263,7 @@ class APSOptionalData:
             ),
         )
         result = {key: value for values in found for key, value in values.items()}
-        result["power_outage"] = outage
-        return result
+        return {**result, **charges, "power_outage": outage}
 
     async def _daily(
         self,
@@ -309,6 +319,13 @@ class APSOptionalData:
         except Exception as err:  # noqa: BLE001
             _log_failure("outage status", err)
             return None
+
+    async def _charges(self) -> dict[str, Any]:
+        try:
+            return charges_so_far(await self.api.get_charges())
+        except Exception as err:  # noqa: BLE001
+            _log_failure("charges so far", err)
+            return {}
 
     async def _last_outage(self) -> dict[str, Any]:
         return last_outage(*await self.api.get_past_outages())

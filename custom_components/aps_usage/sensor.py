@@ -376,6 +376,8 @@ DETAILS = (
     money("bill_charges_change", "Bill charges change from a year ago"),
     money("lowest_cost_plan_savings", "Lowest-cost rate plan savings"),
     money("auto_pay_amount", "AutoPay amount"),
+    money("cycle_charges", "Current cycle charges so far"),
+    money("cycle_daily_cost", "Current cycle average cost per day"),
     money("cycle_demand_charge", "Current cycle peak demand charge"),
     money(
         "yesterday_demand_charge", "Yesterday demand charge", "onPeakDemandChargeAmt"

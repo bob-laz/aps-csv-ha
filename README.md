@@ -68,6 +68,11 @@ entities use the same coordinator and existing API responses.
   separately, so it is only shown when both agree on the date. Otherwise it is
   unknown.
 
+- **Current cycle charges so far** is what APS says this billing cycle has cost through
+  yesterday, with taxes and fees. It is not a forecast of the final bill. It starts
+  again with each cycle, and can go down when APS revises readings. **Current cycle
+  average cost per day** is that amount divided by the days so far. Both are unknown
+  when APS has no estimate, for example at the start of a cycle.
 - **Bill usage change from a year ago** and **Bill charges change from a year ago**
   compare the last bill with the one whose meter read is closest to a year earlier.
   A negative value means less than a year ago. The two bills can cover a different

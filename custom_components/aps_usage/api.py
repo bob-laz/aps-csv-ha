@@ -91,6 +91,7 @@ BILL_HISTORY_URL = (
 )
 # Cost of past bills. Also a read, although it is a POST.
 BILL_COSTS_URL = "https://mobi.aps.com/customerhistoryservices/v1/billandbudgetinfo"
+CHARGES_URL = "https://mobi.aps.com/ccb-billing/v1/getestimatedcharges"
 RATE_COMPARE_URL = "https://mobi.aps.com/ccb-billing/v1/getresidentialratecompare"
 OUTAGE_URL = "https://mobi.aps.com/customerworkmgmtadmsservices/v1/getactiveincidents"
 PAST_OUTAGES_URL = (
@@ -762,6 +763,22 @@ class APSUsageAPI:
             data,
             "getResidentialRateCompareResponse",
             "getResidentialRateCompareRes",
+        )
+
+    async def get_charges(self) -> dict[str, Any]:
+        """Fetch what the open billing cycle has cost so far."""
+        status, data = await self._read(
+            CHARGES_URL,
+            params={
+                "account-id": self._account_id or "",
+                "email-address": self._email or "",
+                "user-name": self._username,
+                "sa-id": self._sa_id or "",
+                "css-user": CSS_USER,
+            },
+        )
+        return _unwrap(
+            status, data, "getEstimatedChargesResponse", "getEstimatedChargesRes"
         )
 
     async def get_outage(self) -> tuple[int, Any]:
