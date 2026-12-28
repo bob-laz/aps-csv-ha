@@ -326,7 +326,7 @@ class BillingTests(unittest.TestCase):
         for label in (None, "", "noon", "13:00 PM", "24:00", "10:75"):
             self.assertIsNone(minute_of_day(label), label)
         self.assertEqual(minute_of_day("12:30 AM"), 30)
-        for value in (True, None, "nan", "inf", "12 kWh"):
+        for value in (True, None, "nan", "inf", "12 kWh", 10**400):
             self.assertIsNone(number(value), value)
         for services, latest in ((None, None), ([], []), ({}, "none")):
             data = {"premiseDetailsList": services, "latestBillDetails": latest}
