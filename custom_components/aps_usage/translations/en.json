@@ -5,8 +5,8 @@
         "title": "APS Usage",
         "description": "Enter your APS account credentials to enable energy usage tracking.",
         "data": {
-          "username": "APS account username (email)",
-          "password": "APS account password"
+          "username": "APS username",
+          "password": "APS password"
         },
         "data_description": {
           "username": "The username you use to sign in at aps.com.",
@@ -17,7 +17,7 @@
         "title": "Sign in to APS again",
         "description": "APS rejected the saved password for {username}. Updates are paused until you enter the current one.",
         "data": {
-          "password": "APS account password"
+          "password": "APS password"
         },
         "data_description": {
           "password": "The password that works at aps.com now."
@@ -27,8 +27,8 @@
         "title": "Change your APS login",
         "description": "Enter the username and password that you use at aps.com now. Your entities and history are kept.",
         "data": {
-          "username": "APS account username (email)",
-          "password": "APS account password"
+          "username": "APS username",
+          "password": "APS password"
         },
         "data_description": {
           "username": "The username you use to sign in at aps.com.",
