@@ -173,6 +173,8 @@ Both versions use the same `aps_usage` domain, so only one can be installed.
 
 The integration will authenticate, auto-detect your active service agreement, and create all sensors. No account ID or meter number is needed — these are discovered automatically from your account.
 
+Each APS account can be added once.
+
 > **Multiple service addresses:** If you have more than one APS service address under a single account, the integration automatically selects the **currently active** service (the one with no end date). All sensors reflect that address. The `premise_address` attribute on each sensor shows which address is being used.
 
 ---
@@ -204,8 +206,7 @@ Use the current billing cycle kWh sensor for a resetting total. A change to
 the initial cycle selection can show up as a reset in long-term statistics.
 Yesterday, rolling totals, balances and individual payments are snapshots.
 They have no measurement state class because Home Assistant rejects that class
-for energy and monetary sensors. For an existing install, review statistics before using
-corrected cycle totals in long-term energy reports.
+for energy and monetary sensors.
 
 ---
 
@@ -286,15 +287,20 @@ The integration polls APS **once per hour**. APS updates usage data daily (not r
 
 ### "Invalid Auth" error during setup
 - Verify your credentials work at [aps.com](https://www.aps.com/en/Authorization/Login).
-- APS rate-limits login attempts. Wait 5–10 minutes and try again.
 - Ensure you're using your **APS.com username** (not your email address or account number).
+
+### "Could not sign in to APS right now" during setup
+APS could not be reached or is limiting sign-ins. Wait 5–10 minutes and try again.
+
+### After changing your APS password
+When APS rejects the saved password, the integration stops updating, so that repeated attempts cannot lock your account. Home Assistant then asks you to sign in again: open **Settings → Devices & Services → APS Usage** and enter the new password. Your entities and history are kept.
 
 ### Integration in "Setup Retry" / sensors unavailable
 Check **Settings → System → Logs** and filter for `aps_usage`. Common causes:
 
 | Error | Cause | Fix |
 |-------|-------|-----|
-| `Authentication failed` | Wrong password / rate limited | Re-check credentials; wait 10 min |
+| `APS authentication error` | APS is limiting sign-ins or changed its response | Nothing to do; it retries at the next hourly update |
 | `Connection error` | HA can't reach aps.com | Check HA network / DNS |
 | `No active service agreement` | All SAs have end dates | Open a GitHub issue with your account type |
 | `Login request blocked` | Imperva WAF challenge | Retry in 15 minutes (auto-recovers) |

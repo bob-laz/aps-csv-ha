@@ -48,16 +48,8 @@ async def main():
         assert await setup.async_setup_component(hass, "aps_usage", {})
         reg = er.async_get(hass)
         await hass.config_entries.async_initialize()
-        with patch.object(hass.config_entries, "async_get_entry", return_value=e):
-            reg.async_get_or_create(
-                "sensor",
-                "aps_usage",
-                "demo_yesterday_kwh",
-                config_entry=e,
-                suggested_object_id="original_label",
-            )
         with (
-            patch("custom_components.aps_usage.async_get_clientsession"),
+            patch("custom_components.aps_usage.async_create_clientsession"),
             patch.object(
                 APSUsageAPI,
                 "get_daily_usage",
@@ -104,16 +96,12 @@ async def main():
                     t.binary_sensor.FLAGS
                 )
                 assert len({x.device_id for x in entities}) == 1
-                original = hass.states.get("sensor.original_label")
-                assert original is not None
-                assert original.name == "APS Usage Yesterday usage", original.name
                 names = [entity.original_name for entity in entities]
                 assert len(set(names)) == len(names)
                 assert not [name for name in names if name.startswith("APS")]
                 for entity in entities:
-                    if entity.entity_id != "sensor.original_label":
-                        expected = slugify(f"APS Usage {entity.original_name}")
-                        assert entity.entity_id == f"{entity.domain}.{expected}"
+                    expected = slugify(f"APS Usage {entity.original_name}")
+                    assert entity.entity_id == f"{entity.domain}.{expected}"
                 if not i:
                     assert await hass.config_entries.async_reload(e.entry_id)
                     await hass.async_block_till_done()

@@ -474,7 +474,7 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
             async_create_background_task=MagicMock(),
         )
         with (
-            patch("custom_components.aps_usage.async_get_clientsession"),
+            patch("custom_components.aps_usage.async_create_clientsession"),
             patch("custom_components.aps_usage.APSStatistics", MagicMock()),
             patch("custom_components.aps_usage.APSDataCoordinator") as make,
         ):
