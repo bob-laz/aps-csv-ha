@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import date, datetime, timedelta
+from typing import Any
 
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.models import (
@@ -133,6 +134,16 @@ class APSStatistics:
         self._newest: tuple[float, float] | None = None
         # When to look for older hours again, or None if there are none to add
         self._history_due: datetime | None = dt_util.utcnow()
+
+    def summary(self) -> dict[str, Any]:
+        """Describe the import since the last start, for diagnostics."""
+        return {
+            "running": self._lock.locked(),
+            "last_import_failed": self._failed,
+            "days_imported": len(self._imported),
+            "newest_day": max(self._imported).isoformat() if self._imported else None,
+            "older_hours_pending": self._history_due is not None,
+        }
 
     @staticmethod
     def statistic_id(account_id: str, key: str) -> str:

@@ -18,7 +18,8 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.recorder import async_initialize_recorder
 from homeassistant.util import slugify
 
-from custom_components.aps_usage.api import APSUsageAPI, account_key
+from custom_components.aps_usage.api import APSApiError, APSUsageAPI, account_key
+from custom_components.aps_usage.diagnostics import async_get_config_entry_diagnostics
 from custom_components.aps_usage.statistics import APSStatistics
 
 
@@ -105,8 +106,20 @@ async def main():
                 if not i:
                     assert await hass.config_entries.async_reload(e.entry_id)
                     await hass.async_block_till_done()
+            diagnostics = await async_get_config_entry_diagnostics(hass, e)
+            assert diagnostics["last_update_success"] and diagnostics["usage"]["days"]
+            assert diagnostics["hourly_statistics"]
             assert await hass.config_entries.async_unload(e.entry_id)
             print("unloaded")
+
+            # Diagnostics matter most while the setup is failing.
+            APSUsageAPI.get_daily_usage.side_effect = APSApiError("example")
+            assert not await hass.config_entries.async_setup(e.entry_id)
+            assert e.state is config_entries.ConfigEntryState.SETUP_RETRY
+            diagnostics = await async_get_config_entry_diagnostics(hass, e)
+            assert "APSApiError" in diagnostics["last_error"], diagnostics
+            assert diagnostics["usage"] is None
+            assert await hass.config_entries.async_unload(e.entry_id)
         await hass.async_stop(force=True)
 
 

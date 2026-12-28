@@ -16,6 +16,7 @@ from .api import APSAuthError, APSInvalidCredentials, APSUsageAPI, APSUsageData
 from .billing import parse_date
 from .const import DAYS_OF_HISTORY, DOMAIN, UPDATE_INTERVAL_SECONDS
 from .optional import APSOptionalData
+from .statistics import APSStatistics
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -30,6 +31,7 @@ class APSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     ) -> None:
         self.api = api
         self.optional = APSOptionalData(api)
+        self.statistics: APSStatistics | None = None
         super().__init__(
             hass,
             _LOGGER,
