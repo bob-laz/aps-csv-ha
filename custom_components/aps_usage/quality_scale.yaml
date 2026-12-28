@@ -103,7 +103,5 @@ rules:
   async-dependency:
     status: todo
     comment: Requests are async, but there is no separate library yet.
-  inject-websession:
-    status: todo
-    comment: Sign-in relies on cookies, so each entry needs its own session.
+  inject-websession: done
   strict-typing: todo

@@ -10,7 +10,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import APSAuthError, APSInvalidCredentials, APSUsageAPI, APSUsageData
@@ -24,7 +24,8 @@ PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up APS Usage from a config entry."""
-    session = async_get_clientsession(hass)
+    # APS signs in with cookies, so accounts must not share a session.
+    session = async_create_clientsession(hass)
     api = APSUsageAPI(session, entry.data[CONF_USERNAME], entry.data[CONF_PASSWORD])
 
     coordinator = APSDataCoordinator(hass, entry, api)

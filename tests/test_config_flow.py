@@ -34,10 +34,14 @@ FAILURES = (
 class LoginResponseTests(unittest.IsolatedAsyncioTestCase):
     async def test_only_an_explicit_rejection_blames_the_password(self):
         for status, body, rejected in (
-            (200, {"isLoginSuccess": False, "error": "x"}, True),
+            (200, {"isLoginSuccess": False, "error": "SECRET"}, True),
             (200, {"isLoginSuccess": None}, False),
             (200, {}, False),
-            (403, {"isLoginSuccess": False}, False),
+            (403, {"isLoginSuccess": False}, True),
+            (429, {"isLoginSuccess": False}, False),
+            (500, {"isLoginSuccess": False}, False),
+            (403, {"isLoginSuccess": True}, False),
+            (200, [], False),
             (503, "<html>", False),
         ):
             with self.subTest(status=status, body=body):
@@ -52,6 +56,7 @@ class LoginResponseTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(
                     isinstance(caught.exception, APSInvalidCredentials), rejected
                 )
+                self.assertNotIn("SECRET", str(caught.exception))
 
 
 class FlowTests(unittest.IsolatedAsyncioTestCase):
@@ -86,7 +91,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(patcher.stop)
         for module in ("", ".config_flow"):
             patcher = patch(
-                f"custom_components.{DOMAIN}{module}.async_get_clientsession"
+                f"custom_components.{DOMAIN}{module}.async_create_clientsession"
             )
             patcher.start()
             self.addCleanup(patcher.stop)

@@ -57,7 +57,7 @@ async def main():
                 suggested_object_id="original_label",
             )
         with (
-            patch("custom_components.aps_usage.async_get_clientsession"),
+            patch("custom_components.aps_usage.async_create_clientsession"),
             patch.object(
                 APSUsageAPI,
                 "get_daily_usage",

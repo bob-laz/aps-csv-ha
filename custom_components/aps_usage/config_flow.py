@@ -10,7 +10,7 @@ import aiohttp
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 from .api import APSAuthError, APSInvalidCredentials, APSUsageAPI
 from .const import DOMAIN
@@ -33,7 +33,9 @@ class APSUsageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def _sign_in(self, username: str, password: str) -> tuple[str, str]:
         """Try the credentials. Return the APS account ID and an error key."""
-        api = APSUsageAPI(async_get_clientsession(self.hass), username, password)
+        # Its own cookies, so that a running entry stays signed in to its account.
+        session = async_create_clientsession(self.hass, auto_cleanup=False)
+        api = APSUsageAPI(session, username, password)
         try:
             await api.authenticate()
             account_id = await api.get_account_id()
@@ -46,6 +48,8 @@ class APSUsageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         except Exception:
             _LOGGER.exception("Unexpected APS error")
             return "", "unknown"
+        finally:
+            session.detach()
         if not account_id:
             _LOGGER.error("APS returned no account ID")
             return "", "unknown"

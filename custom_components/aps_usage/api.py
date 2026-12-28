@@ -350,26 +350,30 @@ class APSUsageAPI:
             },
         ) as resp:
             raw = await resp.text()
-            if resp.status != 200 or not raw.strip().startswith("{"):
+            try:
+                data = json.loads(raw)
+            except ValueError:
+                data = None
+            if not isinstance(data, dict):
                 raise APSAuthError(
                     f"Login blocked/failed (HTTP {resp.status}). "
                     "APS may be rate-limiting — try again in a few minutes."
                 )
-            data: dict[str, Any] = json.loads(raw)
             # Names and expiry only: this shows whether APS offers a refresh token.
             _LOGGER.debug(
-                "APS: Login fields=%s claims=%s cookies=%s",
+                "APS: Login HTTP %s fields=%s claims=%s cookies=%s",
+                resp.status,
                 sorted(data),
                 sorted(data["Claims"]) if isinstance(data.get("Claims"), dict) else [],
                 _cookie_lifetimes(resp),
             )
 
-        if data.get("isLoginSuccess") is False:
-            raise APSInvalidCredentials(
-                f"APS credentials rejected: {data.get('error', 'unknown')}"
-            )
-        if not data.get("isLoginSuccess"):
-            raise APSAuthError("APS login response did not say whether it worked")
+        # Only a clear answer blames the password: it stops polling. Rate limits
+        # (429) and server errors are retried whatever the body says.
+        if data.get("isLoginSuccess") is False and resp.status in (200, 400, 401, 403):
+            raise APSInvalidCredentials("APS rejected the username or password")
+        if resp.status != 200 or not data.get("isLoginSuccess"):
+            raise APSAuthError(f"APS login failed (HTTP {resp.status})")
 
         redirect_url: str = data.get(
             "redirectUrl",
