@@ -245,6 +245,24 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         await self.answer(await self.reconfigure(entry), LOGIN)
         self.assertEqual((entry.title, entry.data), ("Cabin", LOGIN))
 
+    async def test_username_and_password_that_were_checked_together_are_saved(self):
+        await self.submit()
+        [entry] = self.entries()
+        self.usage.side_effect = APSInvalidCredentials("rejected")
+        await entry.runtime_data.async_refresh()
+        await self.hass.async_block_till_done()
+        [prompt] = self.prompts()
+        self.usage.side_effect = lambda *_: usage_data()
+
+        def change_login():
+            self.hass.config_entries.async_update_entry(
+                entry, data={"username": "renamed", "password": "other"}
+            )
+
+        self.sign_in.side_effect = change_login
+        await self.answer(prompt, {"password": "new"})
+        self.assertEqual(entry.data, {**LOGIN, "password": "new"})
+
     async def test_login_for_another_account_is_not_saved(self):
         await self.submit()
         [entry] = self.entries()

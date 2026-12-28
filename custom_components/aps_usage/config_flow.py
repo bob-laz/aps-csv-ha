@@ -126,8 +126,10 @@ class APSUsageConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if not error:
                 await self.async_set_unique_id(account_id)
                 self._abort_if_unique_id_mismatch(reason="wrong_account")
+                # Both, in case the username was changed while this one was checked.
                 return self.async_update_reload_and_abort(
-                    entry, data_updates={CONF_PASSWORD: password}
+                    entry,
+                    data_updates={CONF_USERNAME: username, CONF_PASSWORD: password},
                 )
             errors["base"] = error
 
