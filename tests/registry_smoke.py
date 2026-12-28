@@ -100,6 +100,7 @@ async def main():
                 names = [entity.original_name for entity in entities]
                 assert len(set(names)) == len(names)
                 assert not [name for name in names if name.startswith("APS")]
+                assert "Last meter read date" in names  # from the translations
                 for entity in entities:
                     expected = slugify(f"APS Usage {entity.original_name}")
                     assert entity.entity_id == f"{entity.domain}.{expected}"

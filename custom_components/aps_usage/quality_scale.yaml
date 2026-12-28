@@ -64,32 +64,26 @@ rules:
     comment: Cloud service.
   docs-data-update: done
   docs-examples: done
-  docs-known-limitations: todo
+  docs-known-limitations: done
   docs-supported-devices:
     status: exempt
     comment: Cloud service.
   docs-supported-functions: done
   docs-troubleshooting: done
-  docs-use-cases: todo
+  docs-use-cases: done
   dynamic-devices:
     status: exempt
     comment: One device per account.
-  entity-category: todo
-  entity-device-class:
-    status: todo
-    comment: Not reviewed yet.
+  entity-category: done
+  entity-device-class: done
   entity-disabled-by-default: done
-  entity-translations:
-    status: todo
-    comment: Only the binary sensors have translated states and names.
-  exception-translations: todo
-  icon-translations: todo
-  reconfiguration-flow:
-    status: todo
-    comment: A changed username still needs a new entry.
+  entity-translations: done
+  exception-translations: done
+  icon-translations: done
+  reconfiguration-flow: done
   repair-issues:
-    status: todo
-    comment: Not reviewed yet.
+    status: exempt
+    comment: A rejected login is the only problem users can fix, and reauthentication asks for it.
   stale-devices:
     status: exempt
     comment: One device per account.

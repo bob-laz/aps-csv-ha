@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
+from homeassistant.components.sensor import SensorEntity
 from homeassistant.components.sensor.const import DEVICE_CLASS_STATE_CLASSES
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import UpdateFailed
@@ -42,10 +43,16 @@ def device_ids(entity):
     return info["identifiers"] if isinstance(info, dict) else info.identifiers
 
 
+def texts(name):
+    """Read strings.json or icons.json."""
+    return json.loads((Path(binary_sensor.__file__).parent / name).read_text())
+
+
 def defined_name(entity):
     """Translated names need a platform; registry_smoke.py checks the real ones."""
-    description = getattr(entity, "entity_description", None)
-    return description.name if description else entity._attr_name
+    platform = "sensor" if isinstance(entity, SensorEntity) else "binary_sensor"
+    names = texts("strings.json")["entity"][platform]
+    return names[entity.translation_key]["name"]
 
 
 def service(end="2027-02-08", **kw):
@@ -462,17 +469,24 @@ class PlatformTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIsNone(entity.native_value)
                     self.assertNotIn("latest_data_date", entity.extra_state_attributes)
 
-    async def test_every_flag_has_worded_states(self):
-        root = Path(binary_sensor.__file__).parent
-        strings = json.loads((root / "strings.json").read_text())
-        english = json.loads((root / "translations" / "en.json").read_text())
-        self.assertEqual(strings, english)
-        worded = strings["entity"]["binary_sensor"]
-        self.assertEqual(
-            {flag.translation_key: flag.name for flag in binary_sensor.FLAGS},
-            {key: value["name"] for key, value in worded.items()},
-        )
-        for value in worded.values():
+    async def test_every_entity_has_a_name_and_flags_have_worded_states(self):
+        strings = texts("strings.json")
+        self.assertEqual(strings, texts("translations/en.json"))
+        coordinator = SimpleNamespace(data=None, last_update_success=False)
+        entry = SimpleNamespace(unique_id="demo", runtime_data=coordinator)
+        icons = texts("icons.json")["entity"]
+        for platform in (sensor, binary_sensor):
+            domain = platform.__name__.rsplit(".", 1)[1]
+            entities = []
+            await platform.async_setup_entry(None, entry, entities.extend)
+            keys = {entity.translation_key for entity in entities}
+            self.assertEqual(keys, set(strings["entity"][domain]))
+            self.assertLessEqual(set(icons[domain]), keys)
+            # Without a device class, only icons.json can supply an icon.
+            for entity in entities:
+                if entity.device_class is None:
+                    self.assertIn(entity.translation_key, icons[domain])
+        for value in strings["entity"]["binary_sensor"].values():
             self.assertEqual(set(value["state"]), {"on", "off"})
 
     async def test_two_config_entries_never_share_devices(self):

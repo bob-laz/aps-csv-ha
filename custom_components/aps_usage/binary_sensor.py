@@ -1,9 +1,11 @@
 """APS billing and usage flags."""
 
 from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
     BinarySensorEntity,
     BinarySensorEntityDescription,
 )
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -14,32 +16,27 @@ from .entity import APSEntity
 # The coordinator does the fetching, so entities need no limit of their own.
 PARALLEL_UPDATES = 0
 
-# States are worded in strings.json. Automations still see on and off.
+# Names and states are worded in strings.json. Automations still see on and off.
 FLAGS = (
+    BinarySensorEntityDescription(key="auto_pay"),
+    BinarySensorEntityDescription(key="budget_billing"),
+    BinarySensorEntityDescription(key="bill_ready"),
     BinarySensorEntityDescription(
-        key="auto_pay", translation_key="auto_pay", name="AutoPay"
+        key="bill_past_due", device_class=BinarySensorDeviceClass.PROBLEM
     ),
     BinarySensorEntityDescription(
-        key="budget_billing", translation_key="budget_billing", name="Budget billing"
-    ),
-    BinarySensorEntityDescription(
-        key="bill_ready", translation_key="bill_ready", name="Online bill"
-    ),
-    BinarySensorEntityDescription(
-        key="bill_past_due", translation_key="bill_past_due", name="Payment status"
-    ),
-    BinarySensorEntityDescription(
-        key="power_outage", translation_key="power_outage", name="Power outage"
+        key="power_outage", device_class=BinarySensorDeviceClass.PROBLEM
     ),
     BinarySensorEntityDescription(
         key="hasEstimatedData",
         translation_key="estimated_data",
-        name="Yesterday estimated readings",
+        entity_category=EntityCategory.DIAGNOSTIC,
     ),
     BinarySensorEntityDescription(
         key="hasMissingData",
         translation_key="missing_data",
-        name="Yesterday missing readings",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
     ),
 )
 
@@ -63,7 +60,9 @@ class APSFlag(APSEntity, BinarySensorEntity):
         entry: APSConfigEntry,
         description: BinarySensorEntityDescription,
     ) -> None:
-        super().__init__(coordinator, entry, description.key)
+        super().__init__(
+            coordinator, entry, description.key, description.translation_key
+        )
         self.entity_description = description
 
     @property

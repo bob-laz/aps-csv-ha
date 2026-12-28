@@ -12,7 +12,13 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import UnitOfEnergy, UnitOfPower, UnitOfTemperature, UnitOfTime
+from homeassistant.const import (
+    EntityCategory,
+    UnitOfEnergy,
+    UnitOfPower,
+    UnitOfTemperature,
+    UnitOfTime,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -79,10 +85,8 @@ class _APSBase(APSEntity, SensorEntity):
 class APSYesterdayKwhSensor(_APSBase):
     """Yesterday's total energy usage in kWh."""
 
-    _attr_name = "Yesterday usage"
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_device_class = SensorDeviceClass.ENERGY
-    _attr_icon = "mdi:lightning-bolt"
     _attr_suggested_display_precision = 2
 
     def __init__(self, coordinator: APSDataCoordinator, entry: APSConfigEntry) -> None:
@@ -97,11 +101,9 @@ class APSYesterdayKwhSensor(_APSBase):
 class APSCurrentCycleKwhSensor(_APSBase):
     """Total energy usage since the current billing cycle started."""
 
-    _attr_name = "Current cycle usage"
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_device_class = SensorDeviceClass.ENERGY
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
-    _attr_icon = "mdi:home-lightning-bolt"
     _attr_suggested_display_precision = 2
 
     def __init__(self, coordinator: APSDataCoordinator, entry: APSConfigEntry) -> None:
@@ -129,10 +131,8 @@ class APSCurrentCycleKwhSensor(_APSBase):
 class APSThirtyDayKwhSensor(_APSBase):
     """Total energy usage over the last 30 days."""
 
-    _attr_name = "Last 30 days usage"
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_device_class = SensorDeviceClass.ENERGY
-    _attr_icon = "mdi:calendar-month"
     _attr_suggested_display_precision = 2
 
     def __init__(self, coordinator: APSDataCoordinator, entry: APSConfigEntry) -> None:
@@ -147,10 +147,8 @@ class APSThirtyDayKwhSensor(_APSBase):
 class APSOnPeakYesterdaySensor(_APSBase):
     """Yesterday's on-peak energy usage."""
 
-    _attr_name = "Yesterday on-peak usage"
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_device_class = SensorDeviceClass.ENERGY
-    _attr_icon = "mdi:lightning-bolt-circle"
     _attr_suggested_display_precision = 2
 
     def __init__(self, coordinator: APSDataCoordinator, entry: APSConfigEntry) -> None:
@@ -165,10 +163,8 @@ class APSOnPeakYesterdaySensor(_APSBase):
 class APSOffPeakYesterdaySensor(_APSBase):
     """Yesterday's off-peak energy usage."""
 
-    _attr_name = "Yesterday off-peak usage"
     _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
     _attr_device_class = SensorDeviceClass.ENERGY
-    _attr_icon = "mdi:lightning-bolt-outline"
     _attr_suggested_display_precision = 2
 
     def __init__(self, coordinator: APSDataCoordinator, entry: APSConfigEntry) -> None:
@@ -183,10 +179,8 @@ class APSOffPeakYesterdaySensor(_APSBase):
 class APSBalanceSensor(_APSBase):
     """Current outstanding bill balance."""
 
-    _attr_name = "Current balance"
     _attr_native_unit_of_measurement = "USD"
     _attr_device_class = SensorDeviceClass.MONETARY
-    _attr_icon = "mdi:currency-usd"
     _attr_suggested_display_precision = 2
 
     def __init__(self, coordinator: APSDataCoordinator, entry: APSConfigEntry) -> None:
@@ -213,9 +207,7 @@ class APSBalanceSensor(_APSBase):
 class APSDueDateSensor(_APSBase):
     """Bill due date."""
 
-    _attr_name = "Bill due date"
     _attr_device_class = SensorDeviceClass.DATE
-    _attr_icon = "mdi:calendar-clock"
 
     def __init__(self, coordinator: APSDataCoordinator, entry: APSConfigEntry) -> None:
         super().__init__(coordinator, entry, "due_date")
@@ -229,10 +221,8 @@ class APSDueDateSensor(_APSBase):
 class APSLastPaymentSensor(_APSBase):
     """Most recent payment amount."""
 
-    _attr_name = "Last payment amount"
     _attr_native_unit_of_measurement = "USD"
     _attr_device_class = SensorDeviceClass.MONETARY
-    _attr_icon = "mdi:check-circle"
     _attr_suggested_display_precision = 2
 
     def __init__(self, coordinator: APSDataCoordinator, entry: APSConfigEntry) -> None:
@@ -257,10 +247,9 @@ class APSDescription(SensorEntityDescription):
     daily_field: str | None = None
 
 
-def money(key: str, title: str, field: str | None = None) -> APSDescription:
+def money(key: str, field: str | None = None) -> APSDescription:
     return APSDescription(
         key=key,
-        name=title,
         device_class=SensorDeviceClass.MONETARY,
         native_unit_of_measurement="USD",
         suggested_display_precision=2,
@@ -269,16 +258,13 @@ def money(key: str, title: str, field: str | None = None) -> APSDescription:
     )
 
 
-def day(key: str, title: str) -> APSDescription:
-    return APSDescription(key=key, name=title, device_class=SensorDeviceClass.DATE)
+def day(key: str) -> APSDescription:
+    return APSDescription(key=key, device_class=SensorDeviceClass.DATE)
 
 
-def kwh(
-    key: str, title: str, field: str | None = None, enabled: bool = True
-) -> APSDescription:
+def kwh(key: str, field: str | None = None, enabled: bool = True) -> APSDescription:
     return APSDescription(
         key=key,
-        name=title,
         daily_field=field,
         device_class=SensorDeviceClass.ENERGY,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
@@ -287,16 +273,9 @@ def kwh(
     )
 
 
-def daily_kwh(
-    key: str, title: str, field: str, enabled: bool = False
-) -> APSDescription:
-    return kwh(key, f"Yesterday {title} usage", field, enabled)
-
-
-def temperature(key: str, title: str, field: str | None = None) -> APSDescription:
+def temperature(key: str, field: str | None = None) -> APSDescription:
     return APSDescription(
         key=key,
-        name=title,
         daily_field=field,
         device_class=SensorDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.FAHRENHEIT,
@@ -304,113 +283,73 @@ def temperature(key: str, title: str, field: str | None = None) -> APSDescriptio
 
 
 DETAILS = (
-    day("bill_segment_end_date", "Last meter read date"),
-    day("bill_date", "Last bill date"),
-    day("service_start", "Service start date"),
-    day("rate_plan_start", "Rate plan start date"),
-    day("latest_usage_date", "Usage data through"),
-    day("last_payment_day", "Last payment date"),
-    day("auto_pay_date", "AutoPay withdrawal date"),
-    day("late_payment_charge_date", "Late fee date"),
-    day("cycle_peak_date", "Current cycle peak date"),
-    APSDescription(
-        key="cycle_peak_time",
-        name="Current cycle peak time",
-        device_class=SensorDeviceClass.TIMESTAMP,
-    ),
-    APSDescription(
-        key="last_outage",
-        name="Last power outage",
-        device_class=SensorDeviceClass.TIMESTAMP,
-    ),
+    day("bill_segment_end_date"),
+    day("bill_date"),
+    day("service_start"),
+    day("rate_plan_start"),
+    replace(day("latest_usage_date"), entity_category=EntityCategory.DIAGNOSTIC),
+    day("last_payment_day"),
+    day("auto_pay_date"),
+    day("late_payment_charge_date"),
+    day("cycle_peak_date"),
+    APSDescription(key="cycle_peak_time", device_class=SensorDeviceClass.TIMESTAMP),
+    APSDescription(key="last_outage", device_class=SensorDeviceClass.TIMESTAMP),
     APSDescription(
         key="last_outage_duration",
-        name="Last power outage duration",
         device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.MINUTES,
     ),
     APSDescription(
         key="billing_days",
-        name="Last bill length",
-        native_unit_of_measurement="d",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.DAYS,
     ),
-    APSDescription(key="read_type", name="Last meter read type"),
-    APSDescription(key="rate_plan", name="Rate plan"),
-    APSDescription(key="lowest_cost_plan", name="Lowest-cost rate plan"),
+    APSDescription(key="read_type", entity_category=EntityCategory.DIAGNOSTIC),
+    APSDescription(key="rate_plan"),
+    APSDescription(key="lowest_cost_plan"),
     APSDescription(
         key="yesterday_demand",
-        name="Yesterday on-peak demand",
         device_class=SensorDeviceClass.POWER,
         native_unit_of_measurement=UnitOfPower.KILO_WATT,
         daily_field="onPeakDemand",
     ),
     APSDescription(
         key="cycle_peak_demand",
-        name="Current cycle peak demand",
         device_class=SensorDeviceClass.POWER,
         native_unit_of_measurement=UnitOfPower.KILO_WATT,
     ),
-    temperature("bill_average_temperature", "Last bill average temperature"),
-    temperature(
-        "yesterday_average_temperature", "Yesterday average temperature", "avgTemp"
-    ),
-    money("new_charges", "New charges"),
-    money("bill_beginning_balance", "Last bill starting balance"),
-    money("bill_payments", "Last bill payments"),
-    money("bill_adjustments", "Last bill adjustments"),
-    money("bill_corrections", "Last bill corrections"),
-    money("bill_charges", "Last bill charges"),
-    money("bill_ending_balance", "Last bill ending balance"),
-    kwh("last_bill_usage", "Last bill usage"),
-    kwh("year_ago_bill_usage", "Year-ago bill usage", enabled=False),
-    kwh("bill_usage_change", "Bill usage change from a year ago"),
-    replace(
-        money("year_ago_bill_charges", "Year-ago bill charges"),
-        entity_registry_enabled_default=False,
-    ),
-    money("bill_charges_change", "Bill charges change from a year ago"),
-    money("lowest_cost_plan_savings", "Lowest-cost rate plan savings"),
-    money("auto_pay_amount", "AutoPay amount"),
-    money("cycle_charges", "Current cycle charges so far"),
-    money("cycle_daily_cost", "Current cycle average cost per day"),
-    money("cycle_demand_charge", "Current cycle peak demand charge"),
-    money(
-        "yesterday_demand_charge", "Yesterday demand charge", "onPeakDemandChargeAmt"
-    ),
-    money("yesterday_energy_charge", "Yesterday energy charge", "energyChargeAmt"),
-    money(
-        "yesterday_on_peak_charge", "Yesterday on-peak charge", "onPeakEnergyChargeAmt"
-    ),
-    money(
-        "yesterday_off_peak_charge",
-        "Yesterday off-peak charge",
-        "offPeakEnergyChargeAmt",
-    ),
-    money(
-        "yesterday_super_off_peak_charge",
-        "Yesterday super off-peak charge",
-        "superOffPeakEnergyChargeAmt",
-    ),
-    money(
-        "yesterday_estimated_charge",
-        "Yesterday estimated energy charge",
-        "energyChargeAmtEstimated",
-    ),
-    daily_kwh("yesterday_super_off_peak", "super off-peak", "superOffPeakUsage", True),
-    daily_kwh("yesterday_overnight", "overnight", "overnightKWHUsageReading"),
-    daily_kwh("estimated_total", "estimated total", "totalUsageEstimated"),
-    daily_kwh("estimated_on_peak", "estimated on-peak", "onPeakUsageEstimated"),
-    daily_kwh("estimated_off_peak", "estimated off-peak", "offPeakUsageEstimated"),
-    daily_kwh(
-        "estimated_super_off_peak",
-        "estimated super off-peak",
-        "superOffPeakUsageEstimated",
-    ),
-    daily_kwh(
-        "estimated_overnight",
-        "estimated overnight",
-        "overnightKWHUsageReadingEstimated",
-    ),
+    temperature("bill_average_temperature"),
+    temperature("yesterday_average_temperature", "avgTemp"),
+    money("new_charges"),
+    money("bill_beginning_balance"),
+    money("bill_payments"),
+    money("bill_adjustments"),
+    money("bill_corrections"),
+    money("bill_charges"),
+    money("bill_ending_balance"),
+    kwh("last_bill_usage"),
+    kwh("year_ago_bill_usage", enabled=False),
+    kwh("bill_usage_change"),
+    replace(money("year_ago_bill_charges"), entity_registry_enabled_default=False),
+    money("bill_charges_change"),
+    money("lowest_cost_plan_savings"),
+    money("auto_pay_amount"),
+    money("cycle_charges"),
+    money("cycle_daily_cost"),
+    money("cycle_demand_charge"),
+    money("yesterday_demand_charge", "onPeakDemandChargeAmt"),
+    money("yesterday_energy_charge", "energyChargeAmt"),
+    money("yesterday_on_peak_charge", "onPeakEnergyChargeAmt"),
+    money("yesterday_off_peak_charge", "offPeakEnergyChargeAmt"),
+    money("yesterday_super_off_peak_charge", "superOffPeakEnergyChargeAmt"),
+    money("yesterday_estimated_charge", "energyChargeAmtEstimated"),
+    kwh("yesterday_super_off_peak", "superOffPeakUsage"),
+    kwh("yesterday_overnight", "overnightKWHUsageReading", enabled=False),
+    kwh("estimated_total", "totalUsageEstimated", enabled=False),
+    kwh("estimated_on_peak", "onPeakUsageEstimated", enabled=False),
+    kwh("estimated_off_peak", "offPeakUsageEstimated", enabled=False),
+    kwh("estimated_super_off_peak", "superOffPeakUsageEstimated", enabled=False),
+    kwh("estimated_overnight", "overnightKWHUsageReadingEstimated", enabled=False),
 )
 
 

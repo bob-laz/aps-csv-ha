@@ -23,6 +23,15 @@ _LOGGER = logging.getLogger(__name__)
 type APSConfigEntry = ConfigEntry[APSDataCoordinator]
 
 
+def _update_failed(key: str, err: Exception) -> UpdateFailed:
+    """Word the error in strings.json. Some exceptions have no text of their own."""
+    return UpdateFailed(
+        translation_domain=DOMAIN,
+        translation_key=key,
+        translation_placeholders={"error": str(err) or type(err).__name__},
+    )
+
+
 class APSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Coordinator fetching both usage and financial data on a schedule."""
 
@@ -63,10 +72,12 @@ class APSDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except APSInvalidCredentials as err:
             # Stops polling, so a changed password is not retried until APS locks
             # the account, and asks the user for the new one.
-            raise ConfigEntryAuthFailed(str(err)) from err
+            raise ConfigEntryAuthFailed(
+                translation_domain=DOMAIN, translation_key="invalid_auth"
+            ) from err
         except APSAuthError as err:
-            raise UpdateFailed(f"APS authentication error: {err}") from err
+            raise _update_failed("cannot_sign_in", err) from err
         except aiohttp.ClientError as err:
-            raise UpdateFailed(f"APS connection error: {err}") from err
+            raise _update_failed("cannot_connect", err) from err
         except Exception as err:
-            raise UpdateFailed(f"APS unexpected error: {err}") from err
+            raise _update_failed("unexpected_error", err) from err
