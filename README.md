@@ -37,8 +37,7 @@ The new entities start without the old ones' history.
 | Bill due date | `sensor.aps_usage_bill_due_date` | date | Next payment due date |
 | Last payment amount | `sensor.aps_usage_last_payment_amount` | USD | Most recent payment amount |
 
-APS polls hourly. Daily readings can be incomplete or revised. The additional
-entities use the same coordinator and existing API responses.
+The integration polls APS hourly. Daily readings can be incomplete or revised.
 
 ### Billing dates and demand
 
@@ -325,6 +324,17 @@ entities:
 
 The integration polls APS **once per hour**. APS updates usage data daily (not real-time), so energy readings reflect usage through the **previous day**. Balance and billing data reflects your current APS.com account balance at the time of the last poll.
 
+| Read | Data |
+| --- | --- |
+| Every hour | Daily usage, balance and latest bill, charges so far this cycle, current outage |
+| About once a day | Past bills, rate plan comparison, time of the demand peak, last outage |
+| When APS posts or changes a day | Hourly history of that day |
+| Once | Older hourly history |
+
+The daily ones are also read when something they depend on changes, such as a new bill,
+and again about six hours after a failure. If charges so far, an outage or one of the
+daily requests fails, only its own sensors are affected. Usage and billing still update.
+
 ---
 
 ## Removing the Integration
@@ -400,6 +410,7 @@ This integration was reverse-engineered from the APS website (`aps.com`) and the
 - Hourly readings come from `gethourlyusagecharges` on the same host, which takes a single `date`. Older ones come from `customeraccountservices/v1/getsimpleusagedata`, one request for up to 365 days of total usage.
 
 ### Financial Data
+- These requests, all on `mobi.aps.com`, only read data, also where they use POST: `getestimatedcharges`, `getbilledusagehistory`, `billandbudgetinfo`, `getresidentialratecompare`, `getbilledpeakdemandsbydates`, `getactiveincidents` and `getarchivedincidents`.
 - Extracted from the `GetAllUserDetails` response, or from `customeraccountservices/v1/GetAccountDetailsDashboard` on `mobi.aps.com` after a token refresh. In both, `getAccountFinancialDetails` contains `currentBalance`, `dueDt`, `lastPayAmt`, `lastPayDt`, and `newCharges`.
 
 ---
