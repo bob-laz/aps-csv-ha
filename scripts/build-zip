@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Build aps_usage.zip from the last commit. The Marketplace and HACS install it from the
+# release and unpack it straight into custom_components/aps_usage.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+git archive --format=zip --output=aps_usage.zip HEAD:custom_components/aps_usage
+python3 - "${1:-}" <<'EOF'
+import json
+import sys
+import zipfile
+
+with zipfile.ZipFile("aps_usage.zip") as archive:
+    version = json.loads(archive.read("manifest.json"))["version"]
+    archive.read("__init__.py")
+tag = sys.argv[1]
+if tag and tag != f"v{version}":
+    sys.exit(f"The tag is {tag}, but manifest.json has version {version}")
+print(f"Built aps_usage.zip, version {version}")
+EOF

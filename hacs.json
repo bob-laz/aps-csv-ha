@@ -1,5 +1,8 @@
 {
   "name": "APS Usage",
   "content_in_root": false,
-  "homeassistant": "2026.9.0"
+  "homeassistant": "2026.9.0",
+  "country": ["US"],
+  "zip_release": true,
+  "filename": "aps_usage.zip"
 }

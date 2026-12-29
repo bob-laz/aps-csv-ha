@@ -186,8 +186,8 @@ Both versions use the same `aps_usage` domain, so only one can be installed.
 
 ### Manual installation
 
-1. Download the source code of the [latest release](https://github.com/bob-laz/ha-aps-usage/releases/latest) and unzip it.
-2. Copy the `custom_components/aps_usage/` folder into your Home Assistant config directory:
+1. Download [`aps_usage.zip`](https://github.com/bob-laz/ha-aps-usage/releases/latest/download/aps_usage.zip) from the latest release.
+2. Create the folder `custom_components/aps_usage/` in your Home Assistant config directory and unzip the file into it:
    ```
    config/
    └── custom_components/
@@ -198,11 +198,10 @@ Both versions use the same `aps_usage` domain, so only one can be installed.
 
 > **Tip:** If you have SSH or terminal access to your HA host, you can install from there:
 > ```bash
-> VERSION=0.7.0  # the latest release
+> curl -fL -o /tmp/aps_usage.zip \
+>   https://github.com/bob-laz/ha-aps-usage/releases/latest/download/aps_usage.zip
 > mkdir -p /config/custom_components/aps_usage
-> curl -sL https://github.com/bob-laz/ha-aps-usage/archive/refs/tags/v$VERSION.tar.gz \
->   | tar xz -C /config/custom_components/aps_usage --strip-components=3 \
->     ha-aps-usage-$VERSION/custom_components/aps_usage
+> unzip -o /tmp/aps_usage.zip -d /config/custom_components/aps_usage
 > ```
 > Then restart HA.
 
