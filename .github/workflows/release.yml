@@ -1,0 +1,25 @@
+name: Release
+
+# Pushing a version tag creates a draft release with the zip attached. Installs need the
+# zip, so the release must not be public before it has one.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  draft:
+    name: Draft release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/build-zip "$GITHUB_REF_NAME"
+      - run: >
+          gh release create "$GITHUB_REF_NAME" aps_usage.zip
+          --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+        env:
+          GH_TOKEN: ${{ github.token }}

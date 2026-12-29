@@ -91,10 +91,13 @@ logs may show field names, status codes and expiry times, but not the sensitive 
 
 ## Releases
 
-Only when the maintainer asks. Set the version in `manifest.json` and in the README's
-install command with a pull request, then create a GitHub release from `main` tagged
-`v` plus that version. Users get it through the Marketplace or HACS, so the notes should
-say what changes for them, breaking changes first.
+Only when the maintainer asks. Set the version in `manifest.json` with a pull request, then
+push a tag on `main` named `v` plus that version. `.github/workflows/release.yml` creates a
+draft release with `aps_usage.zip` attached. Check that the zip is there, write the notes and
+publish the draft. Never publish a release without the zip, because installing it fails.
+
+Users get it through the Marketplace or HACS, so the notes should say what changes for them,
+breaking changes first.
 
 ## AI reviews
 

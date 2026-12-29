@@ -48,3 +48,4 @@ secrets.yaml
 *.har
 *.csv
 /captures/
+aps_usage.zip

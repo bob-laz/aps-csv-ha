@@ -34,8 +34,6 @@ jobs:
         with: &hacs
           category: integration
           comment: false
-          # Repository settings that only matter for listing in the public catalog
-          ignore: topics
       - run: sleep 30
         if: steps.hacs.outcome == 'failure'
       - uses: hacs/action@main
