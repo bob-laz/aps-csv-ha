@@ -242,8 +242,10 @@ Energy dashboard's statistic picker. Your APS username follows each name in brac
 
 A period your plan never reports is left out. The first import covers 30 days and
 makes one request per day of usage. After that, new days are added as APS posts
-them, and the last three days are read again when APS changes a daily total. Hours
-missing from a partial day are stored as 0 until APS fills them in.
+them. A day is read again when APS changes its daily total: any change in the last
+three days, and up to 60 days back when the stored hours differ from the total by more
+than 0.2 kWh or 0.5%, whichever is larger.
+Hours missing from a partial day are stored as 0 until APS fills them in.
 
 One more request adds older hours to **APS hourly usage**, up to a year back but not
 from before your service began. This happens once, also for an existing install, and

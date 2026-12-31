@@ -199,6 +199,133 @@ async def check_history(hass, stored):
     check(await stored("usage", "lost"), 0)
 
 
+async def check_late_corrections(hass, stored):
+    """APS corrects a day long after it was stored."""
+    totals = [24.0] * 40
+    revised = {}
+
+    async def fetch(day):
+        if isinstance(revised.get(day), Exception):
+            raise revised[day]
+        return t.day_response(kwh=revised.get(day, 1.0))
+
+    api = MagicMock()
+    api.get_hourly_usage = AsyncMock(side_effect=fetch)
+    # As at APS, the older hours are slightly higher than the daily totals.
+    api.get_hourly_range = AsyncMock(
+        side_effect=lambda start, end: [
+            {**row, "Usg": 1.002} for row in year_of_hours(start, end)
+        ]
+    )
+    moved_in = DAY1
+
+    async def update(stats, account="late"):
+        await stats.async_update(usage(totals, account), moved_in)
+        days = [call.args[0] for call in api.get_hourly_usage.await_args_list]
+        api.get_hourly_usage.reset_mock()
+        return days
+
+    def day_sum(rows, day):
+        start = datetime.combine(day, datetime.min.time(), ARIZONA).timestamp()
+        return sum(r["state"] for r in rows if 0 <= r["start"] - start < 86400)
+
+    stats = APSStatistics(hass, api, "example")
+    assert len(await update(stats)) == STATS_BACKFILL_DAYS
+    before = await stored("usage", "late")
+    assert len(before) == 40 * 24
+    assert await update(stats) == []  # Rounding is not a correction.
+
+    # Only the corrected day is read, and the days after it only move up.
+    day = DAY1 + timedelta(days=15)
+    revised[day] = 1.5
+    totals[15] = 36.0
+    assert await update(stats) == [day]
+    rows = await stored("usage", "late")
+    assert len(rows) == len(before)
+    assert day_sum(rows, day) == 36
+    assert [r["state"] for r in rows if r["state"] != 1.5] == [
+        r["state"] for r in before[: 15 * 24] + before[16 * 24 :]
+    ]
+    assert abs(rows[-1]["sum"] - before[-1]["sum"] - 12) < 0.01
+    on_peak = await stored("on_peak", "late")
+    assert len(on_peak) == 30 * 24 and on_peak[-1]["sum"] == 91.5
+    assert await update(stats) == []
+
+    # A correction from while Home Assistant was off is found after a restart.
+    revised[day] = 2.0
+    totals[15] = 48.0
+    stats = APSStatistics(hass, api, "example")
+    recent = [DAY1 + timedelta(days=n) for n in (37, 38, 39)]
+    assert await update(stats) == [day, *recent]
+    assert day_sum(await stored("usage", "late"), day) == 48
+
+    # Hours that never add up to the total are read once a day, not at every update.
+    odd = DAY1 + timedelta(days=20)
+    totals[20] = 30.0
+    assert await update(stats) == [odd]
+    assert await update(stats) == []
+    read_total, read_at = stats._read[odd]
+    stats._read[odd] = (read_total, read_at - timedelta(days=1))
+    assert await update(stats) == [odd]
+
+    # An answer without some of the hours keeps those that are stored.
+    totals[20] = 31.0
+    with patch.object(api, "get_hourly_usage", AsyncMock()) as partial:
+        partial.return_value = t.day_response(range(17), kwh=1.5)
+        await stats.async_update(usage(totals, "late"), moved_in)
+        partial.assert_awaited_once_with(odd)
+    assert day_sum(await stored("usage", "late"), odd) == 17 * 1.5 + 7
+    assert day_sum(await stored("on_peak", "late"), odd) == 1.5 + 2
+
+    # A day from before the periods were stored gets them, the days between do not.
+    old = DAY1 + timedelta(days=5)
+    revised[old] = 2.0
+    totals[5] = 48.0
+    assert await update(stats) == [old]
+    assert day_sum(await stored("usage", "late"), old) == 48
+    assert len(await stored("on_peak", "late")) == 31 * 24
+
+    # A failed old day keeps its hours and does not hold up other days.
+    other = DAY1 + timedelta(days=25)
+    new = DAY1 + timedelta(days=40)
+    revised[day] = APSApiError("down")
+    totals[15] = 60.0
+    revised[other] = 2.0
+    totals[25] = 48.0
+    totals.append(24.0)
+    logging.disable(logging.CRITICAL)
+    assert await update(stats) == [day, other, new]
+    logging.disable(logging.NOTSET)
+    rows = await stored("usage", "late")
+    assert len(rows) == 41 * 24 and day_sum(rows, day) == 48
+    assert day_sum(rows, other) == 48 and day_sum(rows, new) == 24
+    revised[day] = 2.5
+    assert await update(stats) == [day]
+    rows = await stored("usage", "late")
+    assert len(rows) == 41 * 24 and day_sum(rows, day) == 60
+
+    # A day that was never stored, between days that were, is added.
+    api.get_hourly_range.side_effect = lambda start, end: [
+        {**row, "Usg": 1.002}
+        for row in year_of_hours(start, end, {DAY1 + timedelta(days=4)})
+    ]
+    revised.clear()
+    totals[:] = [24.0] * 40
+    stats = APSStatistics(hass, api, "example")
+    await update(stats, "hole")
+    assert len(await stored("usage", "hole")) == 39 * 24
+    hole = DAY1 + timedelta(days=4)
+    revised[hole] = APSApiError("down")
+    totals.append(24.0)
+    logging.disable(logging.CRITICAL)
+    assert await update(stats, "hole") == [hole, new]
+    logging.disable(logging.NOTSET)
+    assert len(await stored("usage", "hole")) == 40 * 24
+    revised.clear()
+    assert await update(stats, "hole") == [hole]
+    assert len(await stored("usage", "hole")) == 41 * 24
+
+
 async def main():
     with tempfile.TemporaryDirectory() as d:
         hass = core.HomeAssistant(str(Path(d).resolve()))
@@ -267,7 +394,7 @@ async def main():
             # APS revises day 2, which moves every later sum.
             replies[date(2027, 2, 21)] = t.day_response(kwh=2.0)
             await stats.async_update(usage([24, 48, 24]), SERVICE_START)
-            assert requested() == [21, 22]
+            assert requested() == [21]
             assert (await stored("usage"))[-1]["sum"] == 96
 
             # After a restart, recent days are read again without counting twice.
@@ -306,6 +433,7 @@ async def main():
             assert api.get_hourly_range.await_count == 2
 
             await check_history(hass, stored)
+            await check_late_corrections(hass, stored)
         print("statistics ok")
         await hass.async_stop(force=True)
 
