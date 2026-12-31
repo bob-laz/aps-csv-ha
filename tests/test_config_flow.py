@@ -364,7 +364,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
         with patch(
             f"custom_components.{DOMAIN}.statistics.async_add_external_statistics"
         ) as add:
-            await stats._write("account", {date(2027, 2, 1): {}})
+            await stats._write("account", {date(2027, 2, 1): {}}, {})
         names = [call.args[1]["name"] for call in add.call_args_list]
         self.assertEqual(names[0], "APS hourly usage (example)")
         self.assertTrue(all(name.endswith(" (example)") for name in names))
