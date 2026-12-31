@@ -268,14 +268,14 @@ async def check_late_corrections(hass, stored):
     stats._read[odd] = (read_total, read_at - timedelta(days=1))
     assert await update(stats) == [odd]
 
-    # An answer without some of the hours does not replace better ones.
-    before = await stored("usage", "late")
+    # An answer without some of the hours keeps those that are stored.
     totals[20] = 31.0
     with patch.object(api, "get_hourly_usage", AsyncMock()) as partial:
-        partial.return_value = t.day_response(range(10))
+        partial.return_value = t.day_response(range(17), kwh=1.5)
         await stats.async_update(usage(totals, "late"), moved_in)
         partial.assert_awaited_once_with(odd)
-    assert await stored("usage", "late") == before
+    assert day_sum(await stored("usage", "late"), odd) == 17 * 1.5 + 7
+    assert day_sum(await stored("on_peak", "late"), odd) == 1.5 + 2
 
     # A day from before the periods were stored gets them, the days between do not.
     old = DAY1 + timedelta(days=5)
@@ -306,15 +306,24 @@ async def check_late_corrections(hass, stored):
 
     # A day that was never stored, between days that were, is added.
     api.get_hourly_range.side_effect = lambda start, end: [
-        row for row in year_of_hours(start, end, {DAY1 + timedelta(days=4)})
+        {**row, "Usg": 1.002}
+        for row in year_of_hours(start, end, {DAY1 + timedelta(days=4)})
     ]
     revised.clear()
     totals[:] = [24.0] * 40
     stats = APSStatistics(hass, api, "example")
     await update(stats, "hole")
     assert len(await stored("usage", "hole")) == 39 * 24
-    assert DAY1 + timedelta(days=4) in await update(stats, "hole")
+    hole = DAY1 + timedelta(days=4)
+    revised[hole] = APSApiError("down")
+    totals.append(24.0)
+    logging.disable(logging.CRITICAL)
+    assert await update(stats, "hole") == [hole, new]
+    logging.disable(logging.NOTSET)
     assert len(await stored("usage", "hole")) == 40 * 24
+    revised.clear()
+    assert await update(stats, "hole") == [hole]
+    assert len(await stored("usage", "hole")) == 41 * 24
 
 
 async def main():

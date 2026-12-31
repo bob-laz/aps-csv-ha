@@ -235,29 +235,28 @@ class APSStatistics:
                 response = await self.api.get_hourly_usage(day)
             except Exception as err:  # noqa: BLE001
                 error = err
-                if day in kept:
+                if last is not None and day <= last:
                     continue  # An old day must not hold up the new ones.
                 break
             hours, self._labels_end = hourly_usage(response, self._labels_end)
             count = len(hours.get(USAGE, {}))
-            hourly_sum = sum(hours.get(USAGE, {}).values())
             _LOGGER.debug(
                 "APS: %s has %d hours, hourly sum %.2f, daily total %.2f",
                 day,
                 count,
-                hourly_sum,
+                sum(hours.get(USAGE, {}).values()),
                 totals[day],
             )
             complete[day] = count == 24
-            old = kept.get(day, {}).get(USAGE)
-            if old and not complete[day]:
-                # Do not lose good hours to an answer that leaves some out.
-                old_gap = abs(sum(old.values()) - totals[day])
-                if old_gap <= abs(hourly_sum - totals[day]):
-                    continue
             if hours:
+                old = kept.pop(day, {})
+                if not complete[day]:
+                    # Do not lose good hours to an answer that leaves some out.
+                    hours = {
+                        key: old.get(key, {}) | hours.get(key, {})
+                        for key in old.keys() | hours.keys()
+                    }
                 days[day] = hours
-                kept.pop(day, None)
 
         if days:
             await self._write(usage.account_id, days, kept)
