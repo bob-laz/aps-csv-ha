@@ -139,9 +139,9 @@ class APSStatistics:
         # Daily total each complete day had when it was imported. APS revises
         # recent days; a changed total means the hours must be read again.
         self._imported: dict[date, float | None] = {}
-        # Daily total each day had when its hours were last read, complete or not, so
-        # that hours which never add up to it are not read again at every update
-        self._read: dict[date, float] = {}
+        # Daily total each day had when its hours were last read, and when that was.
+        # Hours that still do not match it are tried once a day, not at every update.
+        self._read: dict[date, tuple[float, datetime]] = {}
         # Start and sum of the newest hour of the last daily import, to check that it
         # was stored before older hours are added
         self._newest: tuple[float, float] | None = None
@@ -197,16 +197,23 @@ class APSStatistics:
         recheck_from = newest - timedelta(days=STATS_RECHECK_DAYS - 1)
         backfill_from = newest - timedelta(days=STATS_BACKFILL_DAYS - 1)
         stored = await self._stored_days(usage.account_id, USAGE, min(totals))
+        now = dt_util.utcnow()
+
+        def outdated(day: date, total: float) -> bool:
+            if not stored or day < min(stored):
+                return False  # Older usage is up to _add_history.
+            read_total, read_at = self._read.get(day, (None, now))
+            waited = (now - read_at).total_seconds() >= STATS_HISTORY_RETRY_SECONDS
+            return (read_total != total or waited) and differs(
+                sum(stored.get(day, {}).values()), total
+            )
+
         pending = [
             day
             for day, total in totals.items()
             if (day >= backfill_from if last is None else day > last)
             or (day >= recheck_from and self._imported.get(day) != total)
-            or (
-                day in stored
-                and self._read.get(day) != total
-                and differs(sum(stored[day].values()), total)
-            )
+            or outdated(day, total)
         ]
         if not pending:
             return
@@ -222,8 +229,6 @@ class APSStatistics:
         complete: dict[date, bool] = {}
         error: Exception | None = None
         for day in pending:
-            if error and day in kept:
-                continue  # Tried again at the next update.
             if complete or error:
                 await asyncio.sleep(STATS_REQUEST_DELAY_SECONDS)
             try:
@@ -235,14 +240,21 @@ class APSStatistics:
                 break
             hours, self._labels_end = hourly_usage(response, self._labels_end)
             count = len(hours.get(USAGE, {}))
+            hourly_sum = sum(hours.get(USAGE, {}).values())
             _LOGGER.debug(
                 "APS: %s has %d hours, hourly sum %.2f, daily total %.2f",
                 day,
                 count,
-                sum(hours.get(USAGE, {}).values()),
+                hourly_sum,
                 totals[day],
             )
             complete[day] = count == 24
+            old = kept.get(day, {}).get(USAGE)
+            if old and not complete[day]:
+                # Do not lose good hours to an answer that leaves some out.
+                old_gap = abs(sum(old.values()) - totals[day])
+                if old_gap <= abs(hourly_sum - totals[day]):
+                    continue
             if hours:
                 days[day] = hours
                 kept.pop(day, None)
@@ -250,7 +262,7 @@ class APSStatistics:
         if days:
             await self._write(usage.account_id, days, kept)
         for day, is_complete in complete.items():
-            self._read[day] = totals[day]
+            self._read[day] = (totals[day], now)
             if is_complete:
                 self._imported[day] = totals[day]
             else:
@@ -364,7 +376,8 @@ class APSStatistics:
         """
         first = datetime.combine(min(days), datetime.min.time(), ARIZONA)
         later = {day: hours for day, hours in kept.items() if day > min(days)}
-        for key in STREAMS:
+        # The total goes last: once it is stored, so are the periods.
+        for key in sorted(STREAMS, key=lambda key: key == USAGE):
             statistic_id = self.statistic_id(account_id, key)
             total, exists = await self._sum_before(statistic_id, first)
             if not exists and not any(key in hours for hours in days.values()):

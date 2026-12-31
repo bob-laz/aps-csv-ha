@@ -259,10 +259,23 @@ async def check_late_corrections(hass, stored):
     assert await update(stats) == [day, *recent]
     assert day_sum(await stored("usage", "late"), day) == 48
 
-    # Hours that never add up to the total are read once, not at every update.
+    # Hours that never add up to the total are read once a day, not at every update.
+    odd = DAY1 + timedelta(days=20)
     totals[20] = 30.0
-    assert await update(stats) == [DAY1 + timedelta(days=20)]
+    assert await update(stats) == [odd]
     assert await update(stats) == []
+    read_total, read_at = stats._read[odd]
+    stats._read[odd] = (read_total, read_at - timedelta(days=1))
+    assert await update(stats) == [odd]
+
+    # An answer without some of the hours does not replace better ones.
+    before = await stored("usage", "late")
+    totals[20] = 31.0
+    with patch.object(api, "get_hourly_usage", AsyncMock()) as partial:
+        partial.return_value = t.day_response(range(10))
+        await stats.async_update(usage(totals, "late"), moved_in)
+        partial.assert_awaited_once_with(odd)
+    assert await stored("usage", "late") == before
 
     # A day from before the periods were stored gets them, the days between do not.
     old = DAY1 + timedelta(days=5)
@@ -272,19 +285,36 @@ async def check_late_corrections(hass, stored):
     assert day_sum(await stored("usage", "late"), old) == 48
     assert len(await stored("on_peak", "late")) == 31 * 24
 
-    # A failed old day keeps its hours and does not hold up a new one.
+    # A failed old day keeps its hours and does not hold up other days.
+    other = DAY1 + timedelta(days=25)
+    new = DAY1 + timedelta(days=40)
     revised[day] = APSApiError("down")
     totals[15] = 60.0
+    revised[other] = 2.0
+    totals[25] = 48.0
     totals.append(24.0)
     logging.disable(logging.CRITICAL)
-    assert await update(stats) == [day, DAY1 + timedelta(days=40)]
+    assert await update(stats) == [day, other, new]
     logging.disable(logging.NOTSET)
     rows = await stored("usage", "late")
     assert len(rows) == 41 * 24 and day_sum(rows, day) == 48
+    assert day_sum(rows, other) == 48 and day_sum(rows, new) == 24
     revised[day] = 2.5
     assert await update(stats) == [day]
     rows = await stored("usage", "late")
     assert len(rows) == 41 * 24 and day_sum(rows, day) == 60
+
+    # A day that was never stored, between days that were, is added.
+    api.get_hourly_range.side_effect = lambda start, end: [
+        row for row in year_of_hours(start, end, {DAY1 + timedelta(days=4)})
+    ]
+    revised.clear()
+    totals[:] = [24.0] * 40
+    stats = APSStatistics(hass, api, "example")
+    await update(stats, "hole")
+    assert len(await stored("usage", "hole")) == 39 * 24
+    assert DAY1 + timedelta(days=4) in await update(stats, "hole")
+    assert len(await stored("usage", "hole")) == 40 * 24
 
 
 async def main():
